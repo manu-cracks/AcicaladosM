@@ -127,13 +127,30 @@ export const NewDressPackRentalModal: React.FC<NewDressPackRentalModalProps> = (
 
     const fetchActiveWardrobe = async () => {
       try {
-        const { data, error } = await supabase
-          .from('wardrobe_items')
-          .select('*')
-          .eq('is_active', true)
-          .order('code');
+        // Carga paginada para superar el límite por defecto de 1,000 filas de Supabase/PostgREST
+        const PAGE_SIZE = 1000;
+        const data: any[] = [];
+        let from = 0;
+        let error: any = null;
+        while (true) {
+          const { data: chunk, error: chunkError } = await supabase
+            .from('wardrobe_items')
+            .select('*')
+            .eq('is_active', true)
+            .order('code', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, from + PAGE_SIZE - 1);
+          if (chunkError) {
+            error = chunkError;
+            break;
+          }
+          if (!chunk || chunk.length === 0) break;
+          data.push(...chunk);
+          if (chunk.length < PAGE_SIZE) break;
+          from += PAGE_SIZE;
+        }
 
-        if (!error && data && !isCancelled) {
+        if (!error && !isCancelled) {
           const mapped: WardrobeItem[] = data.map((w: any) => {
             const uniqueSku = (w.code || w.codigo_unico || w.codigo_prenda || 'A-100').toUpperCase().trim();
             const letter = uniqueSku.split('-')[0].toUpperCase() || 'A';

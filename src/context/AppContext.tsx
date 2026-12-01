@@ -512,8 +512,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       // 3. Vestuario (Arquitectura de Doble Identificador: SKU único para reservas + letra para catálogo)
-      const { data: dbWardrobe } = await supabase.from('wardrobe_items').select('*').order('code');
-      if (dbWardrobe) {
+      // Carga paginada para superar el límite por defecto de 1,000 filas de Supabase/PostgREST
+      const WARDROBE_PAGE_SIZE = 1000;
+      const dbWardrobe: any[] = [];
+      let wardrobeFrom = 0;
+      let wardrobeFetchOk = true;
+      while (true) {
+        const { data: wardrobeChunk, error: wardrobeErr } = await supabase
+          .from('wardrobe_items')
+          .select('*')
+          .order('code', { ascending: true })
+          .order('id', { ascending: true })
+          .range(wardrobeFrom, wardrobeFrom + WARDROBE_PAGE_SIZE - 1);
+        if (wardrobeErr) {
+          wardrobeFetchOk = false;
+          break;
+        }
+        if (!wardrobeChunk || wardrobeChunk.length === 0) break;
+        dbWardrobe.push(...wardrobeChunk);
+        if (wardrobeChunk.length < WARDROBE_PAGE_SIZE) break;
+        wardrobeFrom += WARDROBE_PAGE_SIZE;
+      }
+      if (wardrobeFetchOk) {
         setWardrobe(
           dbWardrobe.map((w: any) => {
             const uniqueSku = (w.code || w.codigo_unico || w.codigo_prenda || 'A-100').toUpperCase().trim();
