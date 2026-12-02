@@ -16,6 +16,7 @@ import {
   PHONE_PLACEHOLDER,
   DNI_PLACEHOLDER,
 } from '../../lib/validators';
+import { consultarDniReservasApi } from '../../lib/consultaDniReservas';
 import { supabase } from '../../lib/supabase/client';
 import {
   Plus,
@@ -34,6 +35,7 @@ import {
   Layers,
   Check,
   Building2,
+  Loader2,
 } from 'lucide-react';
 
 interface NewBookingModalProps {
@@ -66,11 +68,66 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
     return `${hours}:${minutes}`;
   };
 
-  // 1. Datos del Cliente
-  const [clientName, setClientName] = useState('');
-  const [clientPhone, setClientPhone] = useState('');
+  // 1. Datos del Cliente (DNI obligatorio primero + Nombres y Apellidos separados)
   const [clientDni, setClientDni] = useState('');
-  const [nameError, setNameError] = useState(false);
+  const [clientFirstName, setClientFirstName] = useState('');
+  const [clientLastName, setClientLastName] = useState('');
+  const [clientPhone, setClientPhone] = useState('');
+  const [dniError, setDniError] = useState(false);
+  const [firstNameError, setFirstNameError] = useState(false);
+  const [lastNameError, setLastNameError] = useState(false);
+
+  // Consulta de DNI exclusiva del módulo de Reservas
+  const [isSearchingDni, setIsSearchingDni] = useState(false);
+  const [dniFeedback, setDniFeedback] = useState<{
+    type: 'success' | 'warning' | 'error';
+    message: string;
+  } | null>(null);
+
+  const fullClientName = `${clientFirstName.trim()} ${clientLastName.trim()}`.trim();
+
+  const handleConsultarDni = async () => {
+    const cleanDni = sanitizeDni(clientDni);
+    if (cleanDni.length !== 8) {
+      setDniError(true);
+      setDniFeedback({
+        type: 'warning',
+        message: 'El DNI debe contener exactamente 8 dígitos numéricos.',
+      });
+      return;
+    }
+
+    setIsSearchingDni(true);
+    setDniError(false);
+    setDniFeedback(null);
+
+    try {
+      const res = await consultarDniReservasApi(cleanDni);
+      if (res.success && res.nombres) {
+        setClientFirstName(res.nombres);
+        setClientLastName(res.apellidos || '');
+        setFirstNameError(false);
+        if (res.apellidos) setLastNameError(false);
+        setDniFeedback({
+          type: 'success',
+          message: `✓ Datos encontrados: ${res.nombres} ${res.apellidos || ''}`.trim(),
+        });
+      } else {
+        setDniFeedback({
+          type: 'warning',
+          message: res.message || 'DNI no encontrado. Puedes ingresar los datos manualmente.',
+        });
+      }
+    } catch (err: any) {
+      console.error('Error al consultar DNI en Reservas:', err);
+      setDniFeedback({
+        type: 'warning',
+        message: 'No se pudo conectar con el servicio. Ingresa los datos manualmente.',
+      });
+    } finally {
+      setIsSearchingDni(false);
+    }
+  };
 
   // 2. Filtros y Búsqueda de Servicios
   const [categoryFilter, setCategoryFilter] = useState<'todos' | 'barberia' | 'spa'>('todos');
@@ -209,7 +266,10 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
   // Reset de formulario al abrir el modal (estado inicial limpio, sin servicios preseleccionados y hora actual)
   useEffect(() => {
     if (isOpen) {
-      setNameError(false);
+      setDniError(false);
+      setFirstNameError(false);
+      setLastNameError(false);
+      setDniFeedback(null);
       setSubmitError(null);
       setSelectedServiceIds([]);
       setServiceAssignments({});
@@ -705,7 +765,9 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
 
   // Botón Submit habilitado/deshabilitado
   const canSubmit = useMemo(() => {
-    if (!clientName.trim()) return false;
+    if (sanitizeDni(clientDni).length !== 8) return false;
+    if (!clientFirstName.trim()) return false;
+    if (!clientLastName.trim()) return false;
     if (selectedServicesList.length === 0) return false;
     if (!allServicesAssigned) return false;
     if (hasAvailabilityConflict) return false;
@@ -714,7 +776,9 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
     if (paymentType === 'adelanto' && !isAdvanceAmountValid) return false;
     return true;
   }, [
-    clientName,
+    clientDni,
+    clientFirstName,
+    clientLastName,
     selectedServicesList,
     allServicesAssigned,
     hasAvailabilityConflict,
@@ -732,9 +796,22 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
     e.preventDefault();
     setSubmitError(null);
 
-    if (!clientName.trim()) {
-      setNameError(true);
-      setSubmitError('El nombre del cliente es obligatorio (*)');
+    const cleanDni = sanitizeDni(clientDni);
+    if (cleanDni.length !== 8) {
+      setDniError(true);
+      setSubmitError('El DNI es obligatorio y debe contener exactamente 8 dígitos numéricos (*).');
+      return;
+    }
+
+    if (!clientFirstName.trim()) {
+      setFirstNameError(true);
+      setSubmitError('Los nombres del cliente son obligatorios (*).');
+      return;
+    }
+
+    if (!clientLastName.trim()) {
+      setLastNameError(true);
+      setSubmitError('Los apellidos del cliente son obligatorios (*).');
       return;
     }
 
@@ -856,9 +933,9 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
 
       // 3. Crear reserva
       const newBooking = await addBooking({
-        client_name: clientName.trim(),
+        client_name: fullClientName,
         client_phone: clientPhone.trim() || '',
-        client_dni: clientDni.trim() || undefined,
+        client_dni: cleanDni,
         client_email: 'recepcion@acicalados.pe',
         date,
         start_time: startTime,
@@ -876,9 +953,14 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
       });
 
       // Limpiar formulario y cerrar
-      setClientName('');
-      setClientPhone('');
       setClientDni('');
+      setClientFirstName('');
+      setClientLastName('');
+      setClientPhone('');
+      setDniFeedback(null);
+      setDniError(false);
+      setFirstNameError(false);
+      setLastNameError(false);
       setSelectedServiceIds([]);
       setServiceAssignments({});
       setPaymentType('sin_pago');
@@ -956,44 +1038,146 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
                 <span>1. Datos del Cliente</span>
               </h4>
               <span className="text-[10px] text-neutral-400 font-mono">
-                Solo el nombre es obligatorio
+                DNI, Nombres y Apellidos obligatorios (*)
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* Nombre (Obligatorio) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {/* 1. DNI (Primero, Obligatorio, con lupa para consulta API) */}
+              <div className="space-y-1">
+                <div className="flex justify-between items-center">
+                  <label className="text-neutral-300 font-medium flex items-center gap-1">
+                    <span>DNI</span>
+                    <span className="text-amber-400 font-bold">*</span>
+                  </label>
+                  <span className="text-[9px] text-neutral-500 font-mono">8 dígitos</span>
+                </div>
+                <div className="relative">
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    maxLength={8}
+                    placeholder={DNI_PLACEHOLDER}
+                    value={clientDni}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (sanitizeDni(clientDni).length === 8 && !isSearchingDni) {
+                          handleConsultarDni();
+                        }
+                        return;
+                      }
+                      handleNumericKeyDown(e);
+                    }}
+                    onChange={(e) => {
+                      const val = sanitizeDni(e.target.value);
+                      setClientDni(val);
+                      if (val.length === 8) setDniError(false);
+                      if (dniFeedback) setDniFeedback(null);
+                    }}
+                    className={`w-full bg-[#181818] border rounded-xl pl-3 pr-10 py-2.5 text-white outline-none font-mono transition ${
+                      dniError
+                        ? 'border-red-500 focus:border-red-400 bg-red-950/20'
+                        : 'border-neutral-800 focus:border-[#C8A45C]/70'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleConsultarDni}
+                    disabled={isSearchingDni || sanitizeDni(clientDni).length !== 8}
+                    title="Consultar DNI en RENIEC / API Reservas"
+                    aria-label="Buscar datos por DNI"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg bg-[#C8A45C]/20 hover:bg-[#C8A45C] text-[#E6C875] hover:text-black disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center justify-center cursor-pointer"
+                  >
+                    {isSearchingDni ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Search className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+                {dniError && (
+                  <span className="text-[10px] text-red-400 block font-medium">
+                    El DNI obligatorio debe tener 8 dígitos
+                  </span>
+                )}
+                {dniFeedback && (
+                  <p
+                    className={`text-[10px] font-medium leading-tight mt-0.5 ${
+                      dniFeedback.type === 'success'
+                        ? 'text-emerald-400'
+                        : dniFeedback.type === 'warning'
+                        ? 'text-amber-400'
+                        : 'text-rose-400'
+                    }`}
+                  >
+                    {dniFeedback.message}
+                  </p>
+                )}
+              </div>
+
+              {/* 2. Nombres del Cliente (Obligatorio) */}
               <div className="space-y-1">
                 <label className="text-neutral-300 font-medium flex items-center gap-1">
-                  <span>Nombre del Cliente</span>
+                  <span>Nombres</span>
                   <span className="text-amber-400 font-bold">*</span>
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Ej. Manuel Elías Ore..."
-                  value={clientName}
+                  placeholder="Ej. Manuel Elías"
+                  value={clientFirstName}
                   onChange={(e) => {
-                    setClientName(e.target.value);
-                    if (e.target.value.trim()) setNameError(false);
+                    setClientFirstName(e.target.value);
+                    if (e.target.value.trim()) setFirstNameError(false);
                   }}
                   className={`w-full bg-[#181818] border rounded-xl p-2.5 text-white outline-none transition ${
-                    nameError
+                    firstNameError
                       ? 'border-red-500 focus:border-red-400 bg-red-950/20'
                       : 'border-neutral-800 focus:border-[#C8A45C]/70'
                   }`}
                 />
-                {nameError && (
+                {firstNameError && (
                   <span className="text-[10px] text-red-400 block font-medium">
-                    El nombre es obligatorio para registrar la reserva
+                    Los nombres son obligatorios
                   </span>
                 )}
               </div>
 
-              {/* Teléfono WhatsApp (Completamente Opcional) */}
+              {/* 3. Apellidos del Cliente (Obligatorio) */}
+              <div className="space-y-1">
+                <label className="text-neutral-300 font-medium flex items-center gap-1">
+                  <span>Apellidos</span>
+                  <span className="text-amber-400 font-bold">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ej. Ore Quispe"
+                  value={clientLastName}
+                  onChange={(e) => {
+                    setClientLastName(e.target.value);
+                    if (e.target.value.trim()) setLastNameError(false);
+                  }}
+                  className={`w-full bg-[#181818] border rounded-xl p-2.5 text-white outline-none transition ${
+                    lastNameError
+                      ? 'border-red-500 focus:border-red-400 bg-red-950/20'
+                      : 'border-neutral-800 focus:border-[#C8A45C]/70'
+                  }`}
+                />
+                {lastNameError && (
+                  <span className="text-[10px] text-red-400 block font-medium">
+                    Los apellidos son obligatorios
+                  </span>
+                )}
+              </div>
+
+              {/* 4. Teléfono WhatsApp (Opcional) */}
               <div className="space-y-1">
                 <div className="flex justify-between items-center">
                   <label className="text-neutral-400 font-normal">
-                    Teléfono WhatsApp <span className="text-neutral-500">(Opcional)</span>
+                    Teléfono <span className="text-neutral-500">(Opcional)</span>
                   </label>
                   <span className="text-[9px] text-neutral-500 font-mono">9 dígitos</span>
                 </div>
@@ -1005,26 +1189,6 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
                   value={clientPhone}
                   onKeyDown={handleNumericKeyDown}
                   onChange={(e) => setClientPhone(sanitizePhone(e.target.value))}
-                  className="w-full bg-[#181818] border border-neutral-800 focus:border-[#C8A45C]/70 text-white rounded-xl p-2.5 outline-none font-mono"
-                />
-              </div>
-
-              {/* DNI (Completamente Opcional) */}
-              <div className="space-y-1">
-                <div className="flex justify-between items-center">
-                  <label className="text-neutral-400 font-normal">
-                    DNI <span className="text-neutral-500">(Opcional)</span>
-                  </label>
-                  <span className="text-[9px] text-neutral-500 font-mono">8 dígitos</span>
-                </div>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={8}
-                  placeholder={DNI_PLACEHOLDER}
-                  value={clientDni}
-                  onKeyDown={handleNumericKeyDown}
-                  onChange={(e) => setClientDni(sanitizeDni(e.target.value))}
                   className="w-full bg-[#181818] border border-neutral-800 focus:border-[#C8A45C]/70 text-white rounded-xl p-2.5 outline-none font-mono"
                 />
               </div>
@@ -1895,7 +2059,10 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
           <div className="pt-3 border-t border-neutral-800 flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="text-[11px] text-neutral-400 space-y-1 text-center sm:text-left w-full sm:w-auto">
               <div>
-                Cliente: <strong className="text-white">{clientName.trim() || '—'}</strong>
+                Cliente: <strong className="text-white">{fullClientName || '—'}</strong>
+                {sanitizeDni(clientDni).length === 8 && (
+                  <span className="text-neutral-400 font-mono"> · DNI {sanitizeDni(clientDni)}</span>
+                )}
                 {clientPhone && <span className="text-neutral-500 font-mono"> ({clientPhone})</span>}
               </div>
               <div>
@@ -1961,8 +2128,10 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
                     ? 'No se puede guardar: Hay conflicto de disponibilidad con el especialista'
                     : hasDuplicateCollision
                     ? 'No se puede guardar: Hay colaboradores asignados a múltiples servicios a la vez'
-                    : !clientName.trim()
-                    ? 'Debe ingresar el nombre del cliente'
+                    : sanitizeDni(clientDni).length !== 8
+                    ? 'Debe ingresar un DNI válido de 8 dígitos'
+                    : !clientFirstName.trim() || !clientLastName.trim()
+                    ? 'Debe ingresar los nombres y apellidos del cliente'
                     : selectedServiceIds.length === 0
                     ? 'Debe seleccionar al menos un servicio'
                     : undefined
