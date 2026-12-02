@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.5"
+    PostgrestVersion: "14.17"
   }
   public: {
     Tables: {
@@ -25,6 +25,7 @@ export type Database = {
           reason: string | null
           start_time: string
         }
+        ComputedFields: never
         Insert: {
           attendance_id?: string | null
           created_at?: string | null
@@ -67,7 +68,7 @@ export type Database = {
           approved_at: string | null
           approved_by: string | null
           attendance_id: string | null
-          audit_history: Json
+          audit_history: NonNullable<Json>
           created_at: string
           employee_id: string
           evidence_url: string | null
@@ -79,11 +80,12 @@ export type Database = {
           type: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           approved_at?: string | null
           approved_by?: string | null
           attendance_id?: string | null
-          audit_history?: Json
+          audit_history?: NonNullable<Json>
           created_at?: string
           employee_id: string
           evidence_url?: string | null
@@ -99,7 +101,7 @@ export type Database = {
           approved_at?: string | null
           approved_by?: string | null
           attendance_id?: string | null
-          audit_history?: Json
+          audit_history?: NonNullable<Json>
           created_at?: string
           employee_id?: string
           evidence_url?: string | null
@@ -142,6 +144,7 @@ export type Database = {
           sunday_exit_tolerance_minutes: number | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           entry_tolerance_minutes?: number
@@ -183,6 +186,7 @@ export type Database = {
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           bonus_start_time: string
           day_name: string
@@ -228,6 +232,7 @@ export type Database = {
           start_time: string | null
           status: string | null
         }
+        ComputedFields: never
         Insert: {
           advance_amount_cents?: number
           assigned_employee_id?: string | null
@@ -331,6 +336,7 @@ export type Database = {
           updated_at: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           advance_amount_cents: number
           advance_percentage: number
@@ -440,6 +446,7 @@ export type Database = {
           whatsapp_url: string | null
           youtube_url: string | null
         }
+        ComputedFields: never
         Insert: {
           advance_percentage?: number
           business_name?: string
@@ -481,39 +488,44 @@ export type Database = {
           client_phone: string
           created_at: string
           delivery_date: string | null
-          fecha_entrega: string | null
           destination: string
+          detalles_pago: Json | null
           event_date: string
           event_name: string
           fecha_emision_ticket: string | null
+          fecha_entrega: string | null
+          garantia_devuelta: number | null
+          garantia_dni_fisico: boolean | null
+          garantia_retenida: number | null
           guarantee_cents: number
           guarantee_returned_cents: number | null
           id: string
           is_immediate_delivery: boolean
+          is_pack: boolean | null
           item_code: string
           item_color: string | null
           item_name: string
           item_size: string | null
+          motivo_eliminacion: string | null
           notes: string | null
           numero_ticket: string | null
           origin: string
+          pack_item_ids: string[] | null
           penalty_cents: number | null
           penalty_reason: string | null
           pending_cents: number
           rejection_reason: string | null
           rental_price_cents: number
           return_date: string
+          solicita_eliminacion: boolean | null
           status: string
           ticket_code: string
           updated_at: string
           voucher_declared_amount_cents: number | null
           voucher_url: string | null
           wardrobe_item_id: string | null
-          is_pack: boolean | null
-          pack_item_ids: string[] | null
-          detalles_pago: Json | null
-          garantia_dni_fisico: boolean | null
         }
+        ComputedFields: never
         Insert: {
           actual_return_date?: string | null
           advance_cents?: number
@@ -524,38 +536,42 @@ export type Database = {
           client_phone: string
           created_at?: string
           delivery_date?: string | null
-          fecha_entrega?: string | null
           destination: string
+          detalles_pago?: Json | null
           event_date: string
           event_name: string
           fecha_emision_ticket?: string | null
+          fecha_entrega?: string | null
+          garantia_devuelta?: number | null
+          garantia_dni_fisico?: boolean | null
+          garantia_retenida?: number | null
           guarantee_cents?: number
           guarantee_returned_cents?: number | null
           id?: string
           is_immediate_delivery?: boolean
+          is_pack?: boolean | null
           item_code: string
           item_color?: string | null
           item_name: string
           item_size?: string | null
+          motivo_eliminacion?: string | null
           notes?: string | null
           numero_ticket?: string | null
           origin?: string
+          pack_item_ids?: string[] | null
           penalty_cents?: number | null
           penalty_reason?: string | null
           pending_cents?: number
           rejection_reason?: string | null
           rental_price_cents?: number
           return_date: string
+          solicita_eliminacion?: boolean | null
           status?: string
           ticket_code: string
           updated_at?: string
           voucher_declared_amount_cents?: number | null
           voucher_url?: string | null
           wardrobe_item_id?: string | null
-          is_pack?: boolean | null
-          pack_item_ids?: string[] | null
-          detalles_pago?: Json | null
-          garantia_dni_fisico?: boolean | null
         }
         Update: {
           actual_return_date?: string | null
@@ -567,38 +583,42 @@ export type Database = {
           client_phone?: string
           created_at?: string
           delivery_date?: string | null
-          fecha_entrega?: string | null
           destination?: string
+          detalles_pago?: Json | null
           event_date?: string
           event_name?: string
           fecha_emision_ticket?: string | null
+          fecha_entrega?: string | null
+          garantia_devuelta?: number | null
+          garantia_dni_fisico?: boolean | null
+          garantia_retenida?: number | null
           guarantee_cents?: number
           guarantee_returned_cents?: number | null
           id?: string
           is_immediate_delivery?: boolean
+          is_pack?: boolean | null
           item_code?: string
           item_color?: string | null
           item_name?: string
           item_size?: string | null
+          motivo_eliminacion?: string | null
           notes?: string | null
           numero_ticket?: string | null
           origin?: string
+          pack_item_ids?: string[] | null
           penalty_cents?: number | null
           penalty_reason?: string | null
           pending_cents?: number
           rejection_reason?: string | null
           rental_price_cents?: number
           return_date?: string
+          solicita_eliminacion?: boolean | null
           status?: string
           ticket_code?: string
           updated_at?: string
           voucher_declared_amount_cents?: number | null
           voucher_url?: string | null
           wardrobe_item_id?: string | null
-          is_pack?: boolean | null
-          pack_item_ids?: string[] | null
-          detalles_pago?: Json | null
-          garantia_dni_fisico?: boolean | null
         }
         Relationships: [
           {
@@ -630,6 +650,7 @@ export type Database = {
           supplier: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           amount_cents: number
           category?: string
@@ -701,6 +722,7 @@ export type Database = {
           tardy_minutes: number | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           absence_minutes?: number | null
           bonus_adjusted_at?: string | null
@@ -786,6 +808,7 @@ export type Database = {
           start_time: string | null
           status: string | null
         }
+        ComputedFields: never
         Insert: {
           block_date: string
           created_at?: string
@@ -834,6 +857,7 @@ export type Database = {
           is_active: boolean
           start_time: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           day_of_week: number
@@ -869,6 +893,7 @@ export type Database = {
           id: string
           service_id: string
         }
+        ComputedFields: never
         Insert: {
           assigned_at?: string
           employee_id: string
@@ -917,6 +942,7 @@ export type Database = {
           type: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -984,6 +1010,7 @@ export type Database = {
           voided_at: string | null
           voided_by: string | null
         }
+        ComputedFields: never
         Insert: {
           amount_cents: number
           category: string
@@ -1043,6 +1070,7 @@ export type Database = {
           question: string
           sort_order: number
         }
+        ComputedFields: never
         Insert: {
           answer: string
           created_at?: string
@@ -1071,6 +1099,7 @@ export type Database = {
           sort_order: number
           title: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           description?: string | null
@@ -1102,6 +1131,7 @@ export type Database = {
           quantity: number
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           area_destination?: string | null
           created_at?: string
@@ -1161,6 +1191,7 @@ export type Database = {
           voided_by: string | null
           yape_amount_cents: number
         }
+        ComputedFields: never
         Insert: {
           amount_cents?: number | null
           booking_id?: string | null
@@ -1249,6 +1280,7 @@ export type Database = {
           updated_at: string
           use_type: string | null
         }
+        ComputedFields: never
         Insert: {
           barcode?: string | null
           category?: string | null
@@ -1306,6 +1338,7 @@ export type Database = {
           role: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -1352,6 +1385,7 @@ export type Database = {
           type: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           attributes?: Json | null
           capacity?: number
@@ -1402,6 +1436,7 @@ export type Database = {
           rating: number
           sort_order: number
         }
+        ComputedFields: never
         Insert: {
           client_name: string
           content: string
@@ -1447,6 +1482,7 @@ export type Database = {
           vendedor_id: string | null
           vendedor_nombre: string
         }
+        ComputedFields: never
         Insert: {
           cantidad?: number
           cliente_nombre: string
@@ -1495,7 +1531,15 @@ export type Database = {
           vendedor_id?: string | null
           vendedor_nombre?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "ventas_mostrador_vendedor_id_fkey"
+            columns: ["vendedor_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       ventas_mostrador_detalles: {
         Row: {
@@ -1507,10 +1551,11 @@ export type Database = {
           producto_nombre: string
           subtotal: number
           ticket_number: string | null
-          venta_id: string | null
           vendedor_id: string | null
           vendedor_nombre: string
+          venta_id: string | null
         }
+        ComputedFields: never
         Insert: {
           cantidad: number
           created_at?: string | null
@@ -1520,9 +1565,9 @@ export type Database = {
           producto_nombre: string
           subtotal: number
           ticket_number?: string | null
-          venta_id?: string | null
           vendedor_id?: string | null
           vendedor_nombre?: string
+          venta_id?: string | null
         }
         Update: {
           cantidad?: number
@@ -1533,9 +1578,9 @@ export type Database = {
           producto_nombre?: string
           subtotal?: number
           ticket_number?: string | null
-          venta_id?: string | null
           vendedor_id?: string | null
           vendedor_nombre?: string
+          venta_id?: string | null
         }
         Relationships: [
           {
@@ -1543,6 +1588,13 @@ export type Database = {
             columns: ["product_id"]
             isOneToOne: false
             referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ventas_mostrador_detalles_vendedor_id_fkey"
+            columns: ["vendedor_id"]
+            isOneToOne: false
+            referencedRelation: "employees"
             referencedColumns: ["id"]
           },
           {
@@ -1557,90 +1609,91 @@ export type Database = {
       wardrobe_items: {
         Row: {
           availability_status: string
+          categoria_evento: string | null
           category: string | null
           code: string | null
+          codigo_prenda: string | null
+          codigo_unico: string | null
           color: string | null
           created_at: string
           deposit_cents: number
+          descripcion: string | null
           description: string | null
+          estado: boolean | null
+          garantia_reembolsable: number | null
           guarantee_cents: number
           id: string
+          identificador: string | null
+          imagen_url: string | null
           images: string[]
           is_active: boolean
           name: string
+          precio_alquiler: number | null
           price_cents: number
           size: string | null
-          talla: string | null
           sort_order: number
-          updated_at: string
-          codigo_prenda: string | null
-          codigo_unico: string | null
-          identificador: string | null
-          imagen_url: string | null
+          talla: string | null
           titulo: string | null
-          descripcion: string | null
-          categoria_evento: string | null
-          precio_alquiler: number | null
-          garantia_reembolsable: number | null
-          estado: boolean | null
+          updated_at: string
         }
+        ComputedFields: never
         Insert: {
           availability_status?: string
+          categoria_evento?: string | null
           category?: string | null
           code?: string | null
+          codigo_prenda?: string | null
+          codigo_unico?: string | null
           color?: string | null
           created_at?: string
           deposit_cents?: number
+          descripcion?: string | null
           description?: string | null
+          estado?: boolean | null
+          garantia_reembolsable?: number | null
           guarantee_cents?: number
           id?: string
+          identificador?: string | null
+          imagen_url?: string | null
           images?: string[]
           is_active?: boolean
           name: string
+          precio_alquiler?: number | null
           price_cents?: number
           size?: string | null
-          talla?: string | null
           sort_order?: number
-          updated_at?: string
-          codigo_prenda?: string | null
-          codigo_unico?: string | null
-          identificador?: string | null
-          imagen_url?: string | null
+          talla?: string | null
           titulo?: string | null
-          descripcion?: string | null
-          categoria_evento?: string | null
-          precio_alquiler?: number | null
-          garantia_reembolsable?: number | null
-          estado?: boolean | null
+          updated_at?: string
         }
         Update: {
           availability_status?: string
+          categoria_evento?: string | null
           category?: string | null
           code?: string | null
+          codigo_prenda?: string | null
+          codigo_unico?: string | null
           color?: string | null
           created_at?: string
           deposit_cents?: number
+          descripcion?: string | null
           description?: string | null
+          estado?: boolean | null
+          garantia_reembolsable?: number | null
           guarantee_cents?: number
           id?: string
+          identificador?: string | null
+          imagen_url?: string | null
           images?: string[]
           is_active?: boolean
           name?: string
+          precio_alquiler?: number | null
           price_cents?: number
           size?: string | null
-          talla?: string | null
           sort_order?: number
-          updated_at?: string
-          codigo_prenda?: string | null
-          codigo_unico?: string | null
-          identificador?: string | null
-          imagen_url?: string | null
+          talla?: string | null
           titulo?: string | null
-          descripcion?: string | null
-          categoria_evento?: string | null
-          precio_alquiler?: number | null
-          garantia_reembolsable?: number | null
-          estado?: boolean | null
+          updated_at?: string
         }
         Relationships: []
       }
@@ -1664,6 +1717,7 @@ export type Database = {
           updated_at: string
           wardrobe_item_id: string
         }
+        ComputedFields: never
         Insert: {
           advance_cents?: number
           attended_by?: string | null
@@ -1719,6 +1773,77 @@ export type Database = {
           },
         ]
       }
+      yape_devices: {
+        Row: {
+          active: boolean
+          api_key: string
+          celular_receptor: string
+          created_at: string
+          id: string
+          label: string
+          last_seen_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          api_key?: string
+          celular_receptor?: string
+          created_at?: string
+          id?: string
+          label?: string
+          last_seen_at?: string | null
+        }
+        Update: {
+          active?: boolean
+          api_key?: string
+          celular_receptor?: string
+          created_at?: string
+          id?: string
+          label?: string
+          last_seen_at?: string | null
+        }
+        Relationships: []
+      }
+      yapeos: {
+        Row: {
+          celular_receptor: string
+          codigo_seguridad: string
+          created_at: string
+          dedupe_key: string | null
+          fecha_hora: string
+          fecha_lima: string | null
+          id: string
+          mensaje_original: string | null
+          monto: number
+          pagador: string
+        }
+        ComputedFields: never
+        Insert: {
+          celular_receptor: string
+          codigo_seguridad?: string
+          created_at?: string
+          dedupe_key?: string | null
+          fecha_hora?: string
+          fecha_lima?: never
+          id?: string
+          mensaje_original?: string | null
+          monto: number
+          pagador: string
+        }
+        Update: {
+          celular_receptor?: string
+          codigo_seguridad?: string
+          created_at?: string
+          dedupe_key?: string | null
+          fecha_hora?: string
+          fecha_lima?: never
+          id?: string
+          mensaje_original?: string | null
+          monto?: number
+          pagador?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -1732,7 +1857,10 @@ export type Database = {
         Args: { p_booking_id?: string; p_service_item_id: string }
         Returns: Json
       }
-      expire_stale_bookings: { Args: never; Returns: undefined }
+      expire_stale_bookings: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       get_employee_agenda: {
         Args: { p_date?: string; p_employee_id: string }
         Returns: {
@@ -1778,7 +1906,7 @@ export type Database = {
         Returns: Json
       }
       get_guest_reservations_tracking: {
-        Args: { p_dni: string; p_phone: string }
+        Args: { p_dni: string; p_phone?: string }
         Returns: {
           advance_cents: number
           client_dni: string
@@ -1809,6 +1937,30 @@ export type Database = {
         Args: { p_asesor_name?: string; p_rental_id: string }
         Returns: Json
       }
+      get_reservations_by_dni: {
+        Args: { p_dni: string }
+        Returns: {
+          advance_cents: number
+          client_dni: string
+          client_name: string
+          client_phone: string
+          code: string
+          created_at: string
+          end_time: string
+          item_or_services: string
+          pending_cents: number
+          reservation_date: string
+          reservation_id: string
+          reservation_type: string
+          return_date: string
+          start_time: string
+          status: string
+          status_color: string
+          status_label: string
+          total_price_cents: number
+          voucher_url: string
+        }[]
+      }
       get_services_audit_breakdown: {
         Args: { p_date?: string; p_employee_id?: string }
         Returns: {
@@ -1831,7 +1983,7 @@ export type Database = {
           start_time: string
         }[]
       }
-      get_user_role: { Args: never; Returns: string }
+      get_user_role: { Args: Record<PropertyKey, never>; Returns: string }
       process_internal_consumption: {
         Args: {
           p_area: string

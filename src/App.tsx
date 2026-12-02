@@ -27,6 +27,7 @@ import { AuthCallback } from './components/auth/AuthCallback';
 import { DashboardHome } from './components/dashboard/DashboardHome';
 import { CalendarioView } from './components/dashboard/CalendarioView';
 import { ReservasManager } from './components/dashboard/ReservasManager';
+import { YapeosView } from './components/dashboard/YapeosView';
 import { POSView } from './components/dashboard/POSView';
 import { AsistenciaView } from './components/dashboard/AsistenciaView';
 import { FinanzasView } from './components/dashboard/FinanzasView';
@@ -139,6 +140,7 @@ const AppContent: React.FC = () => {
                 {activeView === '/dashboard' && <DashboardHome />}
                 {activeView === '/dashboard/calendario' && <CalendarioView />}
                 {activeView === '/dashboard/reservas' && <ReservasManager />}
+                {activeView === '/dashboard/yapeos' && <YapeosView />}
                 {activeView === '/dashboard/ventas' && <POSView />}
                 {activeView === '/dashboard/reportes' && <ReportesView />}
                 {(activeView === '/dashboard/egresos' || activeView === '/dashboard/finanzas') && <FinanzasView />}

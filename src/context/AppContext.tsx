@@ -27,6 +27,7 @@ import {
   BusinessCategory,
   distributeAdvanceStrictInteger,
   BookingServiceItem,
+  YapeoRecord,
 } from '../types';
 import {
   INITIAL_PAYMENT_SETTINGS,
@@ -94,6 +95,9 @@ interface AppContextType {
   paymentSettings: PaymentSettings;
   bonusSettings: BonusSettings;
   attendanceSettings: AttendanceSettings;
+  yapeos: YapeoRecord[];
+  setYapeos: React.Dispatch<React.SetStateAction<YapeoRecord[]>>;
+  lastYapeoId: string | null;
 
   // Cart
   cart: CartItem[];
@@ -434,6 +438,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(INITIAL_PAYMENT_SETTINGS);
   const [bonusSettings, setBonusSettings] = useState<BonusSettings>(INITIAL_BONUS_SETTINGS);
   const [attendanceSettings, setAttendanceSettings] = useState<AttendanceSettings>(INITIAL_ATTENDANCE_SETTINGS);
+  const [yapeos, setYapeos] = useState<YapeoRecord[]>([]);
+  const [lastYapeoId, setLastYapeoId] = useState<string | null>(null);
   const [cart, setCart] = useState<CartItem[]>(getInitialCart);
   const [isCartOpen, setIsCartOpen] = useState<boolean>(false);
 
@@ -1002,6 +1008,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
+      // 11b. Yapeos recibidos en tiempo real (Solo admin y recepcionista)
+      if (effectiveRole === 'admin' || effectiveRole === 'recepcionista') {
+        const { data: dbYapeos } = await supabase
+          .from('yapeos')
+          .select('*')
+          .order('fecha_hora', { ascending: false })
+          .limit(500);
+        if (dbYapeos) {
+          setYapeos(
+            dbYapeos.map((y: any) => ({
+              id: y.id,
+              fecha_hora: y.fecha_hora,
+              fecha_lima: y.fecha_lima || getLimaDateFromTimestamp(y.fecha_hora),
+              pagador: y.pagador,
+              monto: Number(y.monto || 0),
+              codigo_seguridad: y.codigo_seguridad || '',
+              celular_receptor: y.celular_receptor || '',
+              dedupe_key: y.dedupe_key || null,
+              mensaje_original: y.mensaje_original || null,
+              created_at: y.created_at || y.fecha_hora,
+            }))
+          );
+        }
+      }
+
       setLastSyncTimestamp(new Date());
     } catch (err) {
       console.warn('Conexión en línea con Supabase completada con fallbacks:', err);
@@ -1026,6 +1057,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         { event: '*', schema: 'public' },
         (payload) => {
           setLastSyncTimestamp(new Date());
+          if (payload.table === 'yapeos') {
+            if (payload.eventType === 'INSERT' && payload.new) {
+              const y = payload.new as any;
+              setYapeos((prev) => {
+                if (prev.some((item) => item.id === y.id)) return prev;
+                return [
+                  {
+                    id: y.id,
+                    fecha_hora: y.fecha_hora,
+                    fecha_lima: y.fecha_lima || getLimaDateFromTimestamp(y.fecha_hora),
+                    pagador: y.pagador,
+                    monto: Number(y.monto || 0),
+                    codigo_seguridad: y.codigo_seguridad || '',
+                    celular_receptor: y.celular_receptor || '',
+                    dedupe_key: y.dedupe_key || null,
+                    mensaje_original: y.mensaje_original || null,
+                    created_at: y.created_at || y.fecha_hora,
+                  },
+                  ...prev,
+                ];
+              });
+              setLastYapeoId(y.id);
+              return;
+            }
+            if (payload.eventType === 'DELETE' && payload.old) {
+              const oldId = (payload.old as any).id;
+              setYapeos((prev) => prev.filter((item) => item.id !== oldId));
+              return;
+            }
+            if (payload.eventType === 'UPDATE' && payload.new) {
+              const y = payload.new as any;
+              setYapeos((prev) =>
+                prev.map((item) =>
+                  item.id === y.id
+                    ? {
+                        ...item,
+                        fecha_hora: y.fecha_hora,
+                        fecha_lima: y.fecha_lima || getLimaDateFromTimestamp(y.fecha_hora),
+                        pagador: y.pagador,
+                        monto: Number(y.monto || 0),
+                        codigo_seguridad: y.codigo_seguridad || '',
+                        celular_receptor: y.celular_receptor || '',
+                        mensaje_original: y.mensaje_original || null,
+                      }
+                    : item
+                )
+              );
+              return;
+            }
+          }
           if (
             payload.table === 'bookings' ||
             payload.table === 'booking_services' ||
@@ -4990,6 +5071,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         paymentSettings,
         bonusSettings,
         attendanceSettings,
+        yapeos,
+        setYapeos,
+        lastYapeoId,
         updateAttendanceSettings,
         cart,
         addToCart,

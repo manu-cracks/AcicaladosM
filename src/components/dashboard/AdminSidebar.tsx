@@ -19,6 +19,7 @@ import {
   Menu,
   X,
   Download,
+  Smartphone,
 } from 'lucide-react';
 
 export const AdminSidebar: React.FC = () => {
@@ -26,8 +27,8 @@ export const AdminSidebar: React.FC = () => {
   const { canInstall, isIOSInstallable, promptInstall } = usePWA();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
-  // Exact 11 short, concise module names in this exact order:
-  // Inicio | Calendario | Reservas | Ventas | Reportes | Egresos | Empleados | Asistencia | Servicios | Vestuario | Productos
+  // Módulos del Panel de Gestión en orden exacto (Yapeos debajo de Reservas):
+  // Inicio | Calendario | Reservas | Yapeos | Ventas | Reportes | Egresos | Empleados | Asistencia | Servicios | Vestuario | Productos
   const menuItems = [
     {
       view: '/dashboard',
@@ -43,6 +44,11 @@ export const AdminSidebar: React.FC = () => {
       view: '/dashboard/reservas',
       label: 'Reservas',
       icon: <BookOpen className="w-4 h-4" />,
+    },
+    {
+      view: '/dashboard/yapeos',
+      label: 'Yapeos',
+      icon: <Smartphone className="w-4 h-4" />,
     },
     {
       view: '/dashboard/ventas',

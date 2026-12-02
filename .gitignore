@@ -10,3 +10,10 @@ coverage/
 tests/
 test-results/
 ./test-results
+android-yape-listener/.gradle/
+android-yape-listener/build/
+android-yape-listener/app/build/
+android-yape-listener/local.properties
+android-yape-listener/keystore/
+android-yape-listener/keystore.properties
+android-yape-listener/release/

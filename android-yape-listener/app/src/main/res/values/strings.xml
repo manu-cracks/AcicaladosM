@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Acicalados Yape</string>
+    <string name="listener_service_label">Acicalados · Escucha Yape</string>
+    <string name="notification_channel_name">Estado de Escucha Yape</string>
+    <string name="notification_channel_desc">Mantiene activa la lectura en tiempo real de notificaciones de Yape Perú</string>
+</resources>

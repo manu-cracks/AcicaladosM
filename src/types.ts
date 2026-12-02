@@ -689,3 +689,26 @@ export function getBookingServicesWithCollectedCents(
   }));
 }
 
+export interface YapeoRecord {
+  id: string;
+  fecha_hora: string;
+  fecha_lima: string;
+  pagador: string;
+  monto: number;
+  codigo_seguridad: string;
+  celular_receptor: string;
+  dedupe_key?: string | null;
+  mensaje_original?: string | null;
+  created_at: string;
+}
+
+export interface YapeDevice {
+  id: string;
+  label: string;
+  celular_receptor: string;
+  api_key: string;
+  active: boolean;
+  last_seen_at?: string | null;
+  created_at: string;
+}
+
