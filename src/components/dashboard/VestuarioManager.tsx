@@ -35,6 +35,7 @@ import {
   ShieldCheck,
   CreditCard,
   AlertTriangle,
+  History,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -45,6 +46,7 @@ import {
   DressRentalStatus,
   DressRentalOrigin,
   formatLimaDate,
+  DressRentalPaymentDetails,
 } from '../../types';
 import { getTodayDateString, getLimaDateFromTimestamp } from '../../data/initialData';
 import { supabase } from '../../lib/supabase/client';
@@ -58,6 +60,7 @@ import { ValidateVoucherModal } from './vestuario/ValidateVoucherModal';
 import { ProcessDeliveryModal } from './vestuario/ProcessDeliveryModal';
 import { ProcessReturnModal } from './vestuario/ProcessReturnModal';
 import { DressRentalTicketModal } from './vestuario/DressRentalTicketModal';
+import { DressRentalHistoryModal } from './vestuario/DressRentalHistoryModal';
 
 // ==========================================
 // LAS 5 CATEGORÍAS OFICIALES EXACTAS
@@ -188,6 +191,7 @@ export const VestuarioManager: React.FC = () => {
   const [deliveryModalRental, setDeliveryModalRental] = useState<DressRental | null>(null);
   const [returnModalRental, setReturnModalRental] = useState<DressRental | null>(null);
   const [ticketModalRental, setTicketModalRental] = useState<DressRental | null>(null);
+  const [historyModalRental, setHistoryModalRental] = useState<DressRental | null>(null);
 
   // Modal para Anular Orden (con motivo obligatorio para Recepcionista)
   const [annulRentalTarget, setAnnulRentalTarget] = useState<DressRental | null>(null);
@@ -1437,6 +1441,52 @@ export const VestuarioManager: React.FC = () => {
                             <span className="text-[10px] text-neutral-400 block mt-0.5">
                               {rental?.is_immediate_delivery ? 'Pago total' : 'Adelanto / Seña'}
                             </span>
+                            {(() => {
+                              const dp: DressRentalPaymentDetails | null =
+                                typeof rental?.detalles_pago === 'string'
+                                  ? (() => {
+                                      try {
+                                        return JSON.parse(rental.detalles_pago);
+                                      } catch {
+                                        return null;
+                                      }
+                                    })()
+                                  : rental?.detalles_pago || null;
+
+                              if (!dp || !dp.metodo) return null;
+
+                              if (dp.metodo === 'Mixto') {
+                                return (
+                                  <div className="mt-1">
+                                    <span className="text-xs text-amber-500 bg-amber-500/10 px-2 rounded">
+                                      Mixto (Efec: S/ {dp.monto_efectivo ?? 0} | Yape: S/ {dp.monto_yape ?? 0})
+                                    </span>
+                                  </div>
+                                );
+                              }
+
+                              if (dp.metodo === 'Efectivo') {
+                                return (
+                                  <div className="mt-1">
+                                    <span className="text-xs text-emerald-400 bg-emerald-500/10 px-2 rounded">
+                                      Efectivo
+                                    </span>
+                                  </div>
+                                );
+                              }
+
+                              if (dp.metodo === 'Yape') {
+                                return (
+                                  <div className="mt-1">
+                                    <span className="text-xs text-purple-400 bg-purple-500/10 px-2 rounded">
+                                      Yape
+                                    </span>
+                                  </div>
+                                );
+                              }
+
+                              return null;
+                            })()}
                           </td>
 
                           {/* 3. RECOJO & SALDO */}
@@ -1514,7 +1564,16 @@ export const VestuarioManager: React.FC = () => {
                                 )}
                                 {isEntregado && (
                                   <div>
-                                    <span>Garantía: <strong className="text-emerald-300">{formatSoles(rental.guarantee_cents)}</strong></span>
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      <span>
+                                        Garantía: <strong className="text-emerald-300">{formatSoles(rental.guarantee_cents)}</strong>
+                                        {rental.garantia_dni_fisico && (
+                                          <span className="text-[#FFE7A8] font-bold ml-1">
+                                            + DNI físico
+                                          </span>
+                                        )}
+                                      </span>
+                                    </div>
                                     <div className="mt-1 flex items-center gap-1 text-[10px] text-emerald-400 font-semibold bg-emerald-950/40 px-2 py-0.5 rounded-md border border-emerald-800/40 w-fit">
                                       <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
                                       <span>
@@ -1591,6 +1650,17 @@ export const VestuarioManager: React.FC = () => {
                                 className="p-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white border border-neutral-700/60 cursor-pointer transition-colors"
                               >
                                 <FileText className="w-3.5 h-3.5" />
+                              </button>
+
+                              {/* Botón Historial Detallado (Timeline de Auditoría) */}
+                              <button
+                                type="button"
+                                onClick={() => setHistoryModalRental(rental)}
+                                title="Ver Historial Detallado (Timeline de Auditoría)"
+                                className="px-2.5 py-1.5 rounded-xl bg-neutral-900/90 hover:bg-[#1A1A1A] text-[#E6C875] hover:text-[#FFE7A8] border border-[#C8A45C]/40 hover:border-[#C8A45C] font-semibold text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-sm hover:shadow-[#C8A45C]/10"
+                              >
+                                <History className="w-3.5 h-3.5 text-[#C8A45C]" />
+                                <span>Historial</span>
                               </button>
 
                               {/* Botón Anular (Para Recepcionista o Admin) */}
@@ -1992,6 +2062,13 @@ export const VestuarioManager: React.FC = () => {
           onClose={() => setTicketModalRental(null)}
         />
       )}
+
+      {/* 5.1 Modal Historial Detallado (Timeline de Auditoría) */}
+      <DressRentalHistoryModal
+        rental={historyModalRental}
+        isOpen={!!historyModalRental}
+        onClose={() => setHistoryModalRental(null)}
+      />
 
       {/* 6. Modal Anular Orden con Justificación Obligatoria */}
       {annulRentalTarget && (

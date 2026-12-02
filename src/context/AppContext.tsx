@@ -239,7 +239,7 @@ interface AppContextType {
   updateWardrobeStatus: (id: string, status: WardrobeStatus) => void;
   addDressRental: (data: Omit<DressRental, 'id' | 'ticket_code' | 'created_at' | 'updated_at'>) => Promise<DressRental | null>;
   validateYapeVoucher: (rentalId: string, approved: boolean, reason?: string) => Promise<boolean>;
-  confirmDressDelivery: (rentalId: string, balanceCollectedCents: number, guaranteeCollectedCents: number) => Promise<boolean>;
+  confirmDressDelivery: (rentalId: string, balanceCollectedCents: number, guaranteeCollectedCents: number, garantiaDniFisico?: boolean) => Promise<boolean>;
   processDressReturn: (rentalId: string, guaranteeReturnedCents: number, penaltyReason?: string) => Promise<boolean>;
   cancelDressRental: (rentalId: string, reason?: string) => Promise<boolean>;
   deleteDressRental: (rentalId: string) => Promise<boolean>;
@@ -512,8 +512,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       // 3. Vestuario (Arquitectura de Doble Identificador: SKU único para reservas + letra para catálogo)
-      const { data: dbWardrobe } = await supabase.from('wardrobe_items').select('*').order('code');
-      if (dbWardrobe) {
+      // Carga paginada para superar el límite por defecto de 1,000 filas de Supabase/PostgREST
+      const WARDROBE_PAGE_SIZE = 1000;
+      const dbWardrobe: any[] = [];
+      let wardrobeFrom = 0;
+      let wardrobeFetchOk = true;
+      while (true) {
+        const { data: wardrobeChunk, error: wardrobeErr } = await supabase
+          .from('wardrobe_items')
+          .select('*')
+          .order('code', { ascending: true })
+          .order('id', { ascending: true })
+          .range(wardrobeFrom, wardrobeFrom + WARDROBE_PAGE_SIZE - 1);
+        if (wardrobeErr) {
+          wardrobeFetchOk = false;
+          break;
+        }
+        if (!wardrobeChunk || wardrobeChunk.length === 0) break;
+        dbWardrobe.push(...wardrobeChunk);
+        if (wardrobeChunk.length < WARDROBE_PAGE_SIZE) break;
+        wardrobeFrom += WARDROBE_PAGE_SIZE;
+      }
+      if (wardrobeFetchOk) {
         setWardrobe(
           dbWardrobe.map((w: any) => {
             const uniqueSku = (w.code || w.codigo_unico || w.codigo_prenda || 'A-100').toUpperCase().trim();
@@ -589,6 +609,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             motivo_eliminacion: r.motivo_eliminacion || null,
             garantia_devuelta: r.garantia_devuelta != null ? Number(r.garantia_devuelta) : null,
             garantia_retenida: r.garantia_retenida != null ? Number(r.garantia_retenida) : null,
+            fecha_devolucion: r.fecha_devolucion || r.actual_return_date || null,
+            detalles_pago: r.detalles_pago || null,
+            garantia_dni_fisico: r.garantia_dni_fisico === true,
             created_at: r.created_at,
             updated_at: r.updated_at,
           }))
@@ -751,6 +774,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             advance_amount_cents: b.advance_amount_cents || 0,
             balance_cents: b.balance_cents != null ? b.balance_cents : Math.max(0, (b.total_price_cents || 0) - (b.advance_amount_cents || 0)),
             payment_status: b.payment_status as any,
+            payment_method: b.payment_method || b.metodo_pago || b.tipo_pago || undefined,
             created_at: b.created_at,
             numero_ticket: b.numero_ticket || undefined,
             fecha_emision_ticket: b.fecha_emision_ticket || undefined,
@@ -1486,6 +1510,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               advance_amount_cents: newAdvance,
               balance_cents: newBalance,
               payment_status: payStatus,
+              payment_method: method,
               confirmed_at: b.confirmed_at || (newAdvance > 0 ? `${today}T12:00:00Z` : undefined),
             };
           }
@@ -1527,6 +1552,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             advance_amount_cents: newAdvance,
             balance_cents: newBalance,
             payment_status: payStatus,
+            payment_method: method,
             confirmed_at: newAdvance > 0 ? (targetBooking?.confirmed_at || new Date().toISOString()) : null,
           }).eq('id', bookingId);
 
@@ -4489,6 +4515,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           voucher_declared_amount_cents: data.voucher_declared_amount_cents || null,
           rejection_reason: data.rejection_reason || null,
           notes: data.notes || null,
+          detalles_pago: data.detalles_pago || null,
+          garantia_dni_fisico: Boolean(data.garantia_dni_fisico),
           asesor_name: (data.asesor_name && data.asesor_name.trim()) || currentUser?.name || 'Recepción',
         };
 
@@ -4541,6 +4569,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           voucher_declared_amount_cents: raw.voucher_declared_amount_cents,
           rejection_reason: raw.rejection_reason,
           notes: raw.notes,
+          detalles_pago: raw.detalles_pago || data.detalles_pago || null,
+          garantia_dni_fisico: raw.garantia_dni_fisico === true || Boolean(data.garantia_dni_fisico),
           numero_ticket: raw.numero_ticket,
           fecha_emision_ticket: raw.fecha_emision_ticket,
           asesor_name: raw.asesor_name || insertPayload.asesor_name,
@@ -4699,11 +4729,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (
       rentalId: string,
       balanceCollectedCents: number,
-      guaranteeCollectedCents: number
+      guaranteeCollectedCents: number,
+      garantiaDniFisico?: boolean
     ): Promise<boolean> => {
       try {
         const nowIso = new Date().toISOString();
-        const updatePayload = {
+        const updatePayload: any = {
           status: 'entregado' as DressRentalStatus,
           pending_cents: 0,
           guarantee_cents: guaranteeCollectedCents,
@@ -4711,6 +4742,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           fecha_entrega: nowIso,
           updated_at: nowIso,
         };
+        if (garantiaDniFisico !== undefined) {
+          updatePayload.garantia_dni_fisico = garantiaDniFisico;
+        }
 
         setDressRentals((prev) =>
           prev.map((r) =>

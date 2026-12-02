@@ -11,7 +11,7 @@ import {
   Store,
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
-import { DressRental, formatSoles } from '../../../types';
+import { DressRental, formatSoles, DressRentalPaymentDetails } from '../../../types';
 import { supabase } from '../../../lib/supabase/client';
 import { LOGO_TICKET_BASE64 } from '../../../assets/logoTicketBase64';
 import {
@@ -252,6 +252,32 @@ export const DressRentalTicketModal: React.FC<DressRentalTicketModalProps> = ({
   const displayEventName = rental.event_name || 'Matrimonio Civil';
   const displayDestination = (rental.destination || 'PICHARI').toUpperCase();
 
+  // Desempaquetado del JSONB detalles_pago
+  const detallesPago: DressRentalPaymentDetails | null = useMemo(() => {
+    if (!rental?.detalles_pago) return null;
+    if (typeof rental.detalles_pago === 'string') {
+      try {
+        return JSON.parse(rental.detalles_pago);
+      } catch {
+        return null;
+      }
+    }
+    return rental.detalles_pago as DressRentalPaymentDetails;
+  }, [rental?.detalles_pago]);
+
+  const paymentMethodDisplay = useMemo(() => {
+    if (!detallesPago || !detallesPago.metodo) return null;
+    if (detallesPago.metodo === 'Mixto') {
+      const efec = detallesPago.monto_efectivo ?? 0;
+      const yape = detallesPago.monto_yape ?? 0;
+      return `MIXTO (Efec: S/ ${efec} | Yape: S/ ${yape})`;
+    }
+    if (detallesPago.metodo === 'Yape') {
+      return 'YAPE';
+    }
+    return 'EFECTIVO';
+  }, [detallesPago]);
+
   // Etiqueta visual de estado
   const displayStatusBadge = useMemo(() => {
     switch (rental.status) {
@@ -316,14 +342,24 @@ export const DressRentalTicketModal: React.FC<DressRentalTicketModalProps> = ({
       msg += `*ORDEN ANULADA*: Esta orden ha sido cancelada.\n`;
     } else if (isEntregado) {
       msg += `*Total Alquiler:* ${formatSolesSafe(displayTotalAlquilerCents)}\n`;
+      if (paymentMethodDisplay) msg += `*Método de Pago:* ${paymentMethodDisplay}\n`;
       msg += `*F. Reserva (${formatDateSlash(rental.created_at)}):* Adelanto ${formatSolesSafe(displayAdelantoCents)}\n`;
       msg += `*F. Recojo (${formatDateSlash(rental.fecha_entrega || rental.delivery_date)}):* Saldo Pagado ${formatSolesSafe(saldoPagadoCents)}\n`;
       msg += `*Saldo Pendiente:* S/ 0.00 (Cancelado)\n`;
-      msg += `*Garantía en Custodia:* ${formatSolesSafe(guaranteeCents)}\n`;
+      if (rental.garantia_dni_fisico) {
+        msg += `*GARANTÍA:* ${formatSolesSafe(guaranteeCents)} + DNI FÍSICO (EN CUSTODIA)\n`;
+      } else {
+        msg += `*Garantía en Custodia:* ${formatSolesSafe(guaranteeCents)}\n`;
+      }
       msg += `_(Garantía protegida por la tienda, reembolsable contra entrega de prenda intacta)_\n`;
     } else if (isFinalizado) {
       msg += `*Total Alquiler:* ${formatSolesSafe(displayTotalAlquilerCents)}\n`;
-      msg += `*Garantía Devuelta:* ${formatSolesSafe(guaranteeReturnedCents)}\n`;
+      if (paymentMethodDisplay) msg += `*Método de Pago:* ${paymentMethodDisplay}\n`;
+      if (rental.garantia_dni_fisico) {
+        msg += `*Garantía Devuelta:* ${formatSolesSafe(guaranteeReturnedCents)} + DNI DEVUELTO\n`;
+      } else {
+        msg += `*Garantía Devuelta:* ${formatSolesSafe(guaranteeReturnedCents)}\n`;
+      }
       if (penaltyCents > 0) {
         msg += `*Retención por Daños/Mora:* ${formatSolesSafe(penaltyCents)}\n`;
         if (rental.penalty_reason) msg += `*Motivo:* ${rental.penalty_reason}\n`;
@@ -331,6 +367,7 @@ export const DressRentalTicketModal: React.FC<DressRentalTicketModalProps> = ({
       msg += `*Devolución de prenda:* Completada con éxito.\n`;
     } else {
       msg += `*Total Alquiler:* ${formatSolesSafe(displayTotalAlquilerCents)}\n`;
+      if (paymentMethodDisplay) msg += `*Método de Pago:* ${paymentMethodDisplay}\n`;
       msg += `*Adelanto Recibido:* ${formatSolesSafe(displayAdelantoCents)}\n`;
       msg += `*Saldo Pendiente:* ${formatSolesSafe(displaySaldoPendienteCents)}\n`;
     }
@@ -708,6 +745,13 @@ export const DressRentalTicketModal: React.FC<DressRentalTicketModalProps> = ({
                     </span>
                   </div>
                 )}
+
+                {paymentMethodDisplay && (
+                  <div className="flex justify-between items-baseline text-[10px] text-neutral-900 pt-0.5 border-t border-dotted border-neutral-300 mt-1">
+                    <span className="font-semibold">MÉTODO DE PAGO:</span>
+                    <span className="font-mono font-bold text-right">{paymentMethodDisplay}</span>
+                  </div>
+                )}
               </div>
 
               <div className="text-center font-mono my-0.5 tracking-tight select-none overflow-hidden whitespace-nowrap text-neutral-900 font-semibold">
@@ -721,11 +765,22 @@ export const DressRentalTicketModal: React.FC<DressRentalTicketModalProps> = ({
                 </span>
               </div>
 
-              {/* Fila extra para ENTREGADO en Local */}
-              {!isWebMode && isEntregado && (
+              {/* Fila extra para ENTREGADO en Local (no mostrar en Finalizado) */}
+              {!isWebMode && isEntregado && !isFinalizado && (
                 <div className="flex justify-between items-baseline font-bold text-xs pt-0.5 text-black">
-                  <span>GARANTÍA EN CUSTODIA:</span>
-                  <span className="font-mono">{formatSolesSafe(guaranteeCents)}</span>
+                  {rental.garantia_dni_fisico ? (
+                    <>
+                      <span>GARANTÍA:</span>
+                      <span className="font-mono text-right">
+                        {formatSolesSafe(guaranteeCents)} + DNI FÍSICO (EN CUSTODIA)
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span>GARANTÍA EN CUSTODIA:</span>
+                      <span className="font-mono">{formatSolesSafe(guaranteeCents)}</span>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -734,13 +789,13 @@ export const DressRentalTicketModal: React.FC<DressRentalTicketModalProps> = ({
                 <div className="space-y-0.5 pt-0.5">
                   <div className="flex justify-between items-baseline font-semibold">
                     <span>GARANTÍA INICIAL:</span>
-                    <span className="font-mono">{formatSolesSafe(guaranteeCents)}</span>
+                    <span className="font-mono text-right">{formatSolesSafe(guaranteeCents)}</span>
                   </div>
                   {penaltyCents > 0 && (
                     <div className="space-y-0.5 text-neutral-900">
                       <div className="flex justify-between items-baseline font-bold">
                         <span>DESCUENTO POR DAÑOS / MORA:</span>
-                        <span className="font-mono">-{formatSolesSafe(penaltyCents)}</span>
+                        <span className="font-mono text-right">-{formatSolesSafe(penaltyCents)}</span>
                       </div>
                       {rental.penalty_reason && (
                         <div className="text-[10px] text-neutral-700 italic">
@@ -749,10 +804,12 @@ export const DressRentalTicketModal: React.FC<DressRentalTicketModalProps> = ({
                       )}
                     </div>
                   )}
-                  <div className="flex justify-between items-baseline font-bold text-black border-t border-neutral-300 pt-0.5">
-                    <span>GARANTÍA DEVUELTA AL CLIENTE:</span>
-                    <span className="font-mono">
-                      {formatSolesSafe(guaranteeReturnedCents)}
+                  <div className="flex justify-between items-baseline font-bold text-black border-t border-neutral-300 pt-0.5 gap-1">
+                    <span className="leading-tight">GARANTÍA DEVUELTA AL CLIENTE:</span>
+                    <span className="font-mono text-right leading-tight">
+                      {rental.garantia_dni_fisico
+                        ? `${formatSolesSafe(guaranteeReturnedCents)} + DNI DEVUELTO`
+                        : formatSolesSafe(guaranteeReturnedCents)}
                     </span>
                   </div>
                 </div>
@@ -782,8 +839,9 @@ export const DressRentalTicketModal: React.FC<DressRentalTicketModalProps> = ({
                     </div>
                   ) : !isWebMode && isEntregado ? (
                     <div className="text-neutral-900 font-medium">
-                      ⚠️ GARANTÍA EN CUSTODIA: El monto está protegido por la tienda y se
-                      reembolsará contra entrega de la prenda intacta.
+                      ⚠️ {rental.garantia_dni_fisico
+                        ? `GARANTÍA: ${formatSolesSafe(guaranteeCents)} + DNI FÍSICO (EN CUSTODIA). El monto y documento físico están bajo custodia de la tienda y se devolverán contra entrega de la prenda intacta.`
+                        : 'GARANTÍA EN CUSTODIA: El monto está protegido por la tienda y se reembolsará contra entrega de la prenda intacta.'}
                     </div>
                   ) : !isWebMode && isFinalizado ? (
                     <div className="space-y-0.5 text-center text-neutral-900 font-semibold">

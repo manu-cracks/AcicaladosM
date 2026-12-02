@@ -131,8 +131,21 @@ export interface DressRental {
   garantia_retenida?: number | null;
   solicita_eliminacion?: boolean | null;
   motivo_eliminacion?: string | null;
+  fecha_devolucion?: string | null;
+  detalles_pago?: DressRentalPaymentDetails | null;
+  garantia_dni_fisico?: boolean | null;
   created_at: string;
   updated_at: string;
+}
+
+export type DressRentalPaymentMethod = 'Efectivo' | 'Yape' | 'Mixto';
+
+export interface DressRentalPaymentDetails {
+  metodo: DressRentalPaymentMethod;
+  monto_efectivo?: number;
+  monto_yape?: number;
+  total_pagado: number;
+  [key: string]: any;
 }
 
 export type EmployeeType = 'barbero' | 'spa' | 'recepcionista' | 'vestuario' | 'modista';
@@ -470,6 +483,10 @@ export interface LightboxData {
   code?: string;
   price?: string;
   metadata?: string;
+  /** Lista ordenada opcional para navegación continua dentro del visor */
+  items?: LightboxData[];
+  /** Índice inicial activo dentro de items */
+  initialIndex?: number;
 }
 
 /**

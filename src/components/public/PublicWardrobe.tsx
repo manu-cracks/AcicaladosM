@@ -1,14 +1,83 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { formatSoles, WardrobeItem } from '../../types';
-import { Shirt, MessageSquare, Sparkles, Tag, Maximize2, MoveHorizontal, Calendar, Layers } from 'lucide-react';
+import { formatSoles, LightboxData, WardrobeItem } from '../../types';
+import {
+  Shirt,
+  MessageSquare,
+  Sparkles,
+  Tag,
+  Maximize2,
+  MoveHorizontal,
+  Calendar,
+  Layers,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 import { PublicDressBookingModal } from './PublicDressBookingModal';
+
+/** Ordenamiento alfanumérico natural por prefijo alfabético + número ascendente (ej. A-100, A-101 ... B-100 ... CA-100) */
+function compareWardrobeCode(a: WardrobeItem, b: WardrobeItem): number {
+  const codeA = (a.code || a.codigo_unico || '').trim().toUpperCase();
+  const codeB = (b.code || b.codigo_unico || '').trim().toUpperCase();
+
+  const [prefixA = '', ...restA] = codeA.split('-');
+  const [prefixB = '', ...restB] = codeB.split('-');
+
+  if (prefixA !== prefixB) {
+    return prefixA.localeCompare(prefixB, 'es', { sensitivity: 'base' });
+  }
+
+  const suffixA = restA.join('-');
+  const suffixB = restB.join('-');
+  const numA = Number(suffixA);
+  const numB = Number(suffixB);
+
+  if (!isNaN(numA) && !isNaN(numB) && suffixA !== '' && suffixB !== '') {
+    return numA - numB;
+  }
+
+  return codeA.localeCompare(codeB, 'es', { numeric: true, sensitivity: 'base' });
+}
+
+function buildLightboxItem(item: WardrobeItem): LightboxData {
+  const codeDisplay = (item.code || item.codigo_unico || 'A-100').toUpperCase().trim();
+  const priceFormatted = (item.rental_price_cents / 100).toFixed(2);
+  const talla = item.talla || item.size;
+  return {
+    url: item.image_url,
+    title: item.name,
+    description: item.description,
+    category: item.category,
+    code: `Código: ${codeDisplay}`,
+    price: `Alquiler: S/ ${priceFormatted}${talla ? ` • Talla: ${talla.toUpperCase()}` : ''}`,
+    metadata: item.deposit_cents ? `Garantía Reembolsable: ${formatSoles(item.deposit_cents)}` : undefined,
+  };
+}
 
 export const PublicWardrobe: React.FC = () => {
   const { wardrobe, openLightbox } = useApp();
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [selectedLetter, setSelectedLetter] = useState<string>('all');
   const [selectedBookingItem, setSelectedBookingItem] = useState<WardrobeItem | null>(null);
+
+  const row1Ref = useRef<HTMLDivElement>(null);
+  const row2Ref = useRef<HTMLDivElement>(null);
+
+  // Reiniciar posición horizontal de las filas al cambiar filtros
+  useEffect(() => {
+    if (row1Ref.current) row1Ref.current.scrollLeft = 0;
+    if (row2Ref.current) row2Ref.current.scrollLeft = 0;
+  }, [filterCategory, selectedLetter]);
+
+  const scrollRow = (ref: React.RefObject<HTMLDivElement | null>, direction: 'left' | 'right') => {
+    const el = ref.current;
+    if (!el) return;
+    const step = Math.max(360, Math.round(el.clientWidth * 0.75));
+    el.scrollBy({
+      left: direction === 'left' ? -step : step,
+      behavior: 'smooth',
+    });
+  };
 
   // Las 5 categorías de evento exactas
   const categories = [
@@ -20,7 +89,7 @@ export const PublicWardrobe: React.FC = () => {
     { id: 'Casual y Sesiones de Fotos', label: 'Casual & Sesiones' },
   ];
 
-  // Letras de bloque disponibles en el inventario activo (A-Z)
+  // Letras de bloque disponibles en el inventario activo (A-Z y prefijos compuestos ordenados alfabéticamente)
   const availableLetters = useMemo(() => {
     const lettersSet = new Set<string>();
     wardrobe.forEach((item) => {
@@ -32,29 +101,42 @@ export const PublicWardrobe: React.FC = () => {
         }
       }
     });
-    return Array.from(lettersSet).sort();
+    return Array.from(lettersSet).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
   }, [wardrobe]);
 
-  // Filtrado compuesto: Categoría de evento + Bloque alfabético (Doble Identificador)
+  // Inventario activo filtrado por categoría de evento y ordenado de forma alfanumérica natural
+  // (Base para navegación continua entre bloques/letras dentro del modal Lightbox)
+  const sortedByCategory = useMemo(() => {
+    return wardrobe
+      .filter((item) => {
+        if (item.active === false) return false;
+        if (filterCategory !== 'all') {
+          if ((item.category || '').toLowerCase() !== filterCategory.toLowerCase()) return false;
+        }
+        return true;
+      })
+      .sort(compareWardrobeCode);
+  }, [wardrobe, filterCategory]);
+
+  // Filtrado compuesto para la galería: Categoría de evento + Bloque alfabético (preservando orden natural)
   const filtered = useMemo(() => {
-    return wardrobe.filter((item) => {
-      if (item.active === false) return false;
-
-      // 1. Filtro por Categoría
-      if (filterCategory !== 'all') {
-        if ((item.category || '').toLowerCase() !== filterCategory.toLowerCase()) return false;
-      }
-
-      // 2. Filtro por Bloque / Letra (Doble Identificador)
-      if (selectedLetter !== 'all') {
-        const code = (item.code || item.codigo_unico || '').toUpperCase().trim();
-        const matchesLetter = code.startsWith(`${selectedLetter}-`) || code === selectedLetter;
-        if (!matchesLetter) return false;
-      }
-
-      return true;
+    if (selectedLetter === 'all') return sortedByCategory;
+    return sortedByCategory.filter((item) => {
+      const code = (item.code || item.codigo_unico || '').toUpperCase().trim();
+      return code.startsWith(`${selectedLetter}-`) || code === selectedLetter;
     });
-  }, [wardrobe, filterCategory, selectedLetter]);
+  }, [sortedByCategory, selectedLetter]);
+
+  // Lista preparada y mapa de índices para navegación continua en el visor Lightbox
+  const { lightboxGalleryItems, lightboxIndexById } = useMemo(() => {
+    const gallery: LightboxData[] = [];
+    const indexMap = new Map<string, number>();
+    sortedByCategory.forEach((item, idx) => {
+      gallery.push(buildLightboxItem(item));
+      indexMap.set(item.id, idx);
+    });
+    return { lightboxGalleryItems: gallery, lightboxIndexById: indexMap };
+  }, [sortedByCategory]);
 
   // Dividir el arreglo de datos filtrados en dos arreglos separados (índices pares e impares)
   const row1 = filtered.filter((_, idx) => idx % 2 === 0);
@@ -80,17 +162,15 @@ export const PublicWardrobe: React.FC = () => {
       >
         {/* Imagen y Badges */}
         <div
-          onClick={() =>
+          onClick={() => {
+            const idx = lightboxIndexById.get(item.id) ?? 0;
+            const activeLightboxItem = lightboxGalleryItems[idx] || buildLightboxItem(item);
             openLightbox({
-              url: item.image_url,
-              title: item.name,
-              description: item.description,
-              category: item.category,
-              code: `Código: ${codeDisplay}`,
-              price: `Alquiler: S/ ${priceFormatted}${(item.talla || item.size) ? ` • Talla: ${(item.talla || item.size).toUpperCase()}` : ''}`,
-              metadata: item.deposit_cents ? `Garantía Reembolsable: ${formatSoles(item.deposit_cents)}` : undefined,
-            })
-          }
+              ...activeLightboxItem,
+              items: lightboxGalleryItems,
+              initialIndex: idx,
+            });
+          }}
           className="relative aspect-[4/3] bg-neutral-900 overflow-hidden cursor-zoom-in group/img"
           title="Clic para ampliar imagen"
         >
@@ -321,34 +401,80 @@ export const PublicWardrobe: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-6 w-full max-w-full">
-          {/* Fila 1 - Desplazamiento Horizontal Independiente */}
-          <div
-            className="flex overflow-x-auto touch-pan-x gap-4 sm:gap-6 snap-x scroll-smooth scrollbar-none py-2 px-1 w-full"
-            style={{
-              touchAction: 'pan-x pan-y',
-              WebkitOverflowScrolling: 'touch',
-            }}
-          >
-            {row1.map(renderWardrobeCard)}
-          </div>
+          {/* Fila 1 - Desplazamiento Horizontal Independiente con controles de escritorio */}
+          <div className="relative group/row">
+            <button
+              type="button"
+              onClick={() => scrollRow(row1Ref, 'left')}
+              aria-label="Desplazar fila superior a la izquierda"
+              title="Desplazar a la izquierda"
+              className="hidden md:flex items-center justify-center absolute left-2 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/85 hover:bg-[#C8A45C] text-[#E6C875] hover:text-black border border-[#C8A45C]/50 shadow-xl backdrop-blur-md transition-all opacity-90 hover:opacity-100 hover:scale-105 active:scale-95 cursor-pointer"
+            >
+              <ChevronLeft className="w-5 h-5 stroke-[2.4]" />
+            </button>
 
-          {/* Fila 2 - Desplazamiento Horizontal Independiente */}
-          {row2.length > 0 && (
             <div
-              className="flex overflow-x-auto touch-pan-x gap-4 sm:gap-6 snap-x scroll-smooth scrollbar-none py-2 px-1 w-full"
+              ref={row1Ref}
+              className="flex overflow-x-auto touch-pan-x gap-4 sm:gap-6 snap-x scroll-smooth scrollbar-thin py-2 px-1 md:px-2 w-full"
               style={{
                 touchAction: 'pan-x pan-y',
                 WebkitOverflowScrolling: 'touch',
               }}
             >
-              {row2.map(renderWardrobeCard)}
+              {row1.map(renderWardrobeCard)}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => scrollRow(row1Ref, 'right')}
+              aria-label="Desplazar fila superior a la derecha"
+              title="Desplazar a la derecha"
+              className="hidden md:flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/85 hover:bg-[#C8A45C] text-[#E6C875] hover:text-black border border-[#C8A45C]/50 shadow-xl backdrop-blur-md transition-all opacity-90 hover:opacity-100 hover:scale-105 active:scale-95 cursor-pointer"
+            >
+              <ChevronRight className="w-5 h-5 stroke-[2.4]" />
+            </button>
+          </div>
+
+          {/* Fila 2 - Desplazamiento Horizontal Independiente con controles de escritorio */}
+          {row2.length > 0 && (
+            <div className="relative group/row">
+              <button
+                type="button"
+                onClick={() => scrollRow(row2Ref, 'left')}
+                aria-label="Desplazar fila inferior a la izquierda"
+                title="Desplazar a la izquierda"
+                className="hidden md:flex items-center justify-center absolute left-2 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/85 hover:bg-[#C8A45C] text-[#E6C875] hover:text-black border border-[#C8A45C]/50 shadow-xl backdrop-blur-md transition-all opacity-90 hover:opacity-100 hover:scale-105 active:scale-95 cursor-pointer"
+              >
+                <ChevronLeft className="w-5 h-5 stroke-[2.4]" />
+              </button>
+
+              <div
+                ref={row2Ref}
+                className="flex overflow-x-auto touch-pan-x gap-4 sm:gap-6 snap-x scroll-smooth scrollbar-thin py-2 px-1 md:px-2 w-full"
+                style={{
+                  touchAction: 'pan-x pan-y',
+                  WebkitOverflowScrolling: 'touch',
+                }}
+              >
+                {row2.map(renderWardrobeCard)}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => scrollRow(row2Ref, 'right')}
+                aria-label="Desplazar fila inferior a la derecha"
+                title="Desplazar a la derecha"
+                className="hidden md:flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/85 hover:bg-[#C8A45C] text-[#E6C875] hover:text-black border border-[#C8A45C]/50 shadow-xl backdrop-blur-md transition-all opacity-90 hover:opacity-100 hover:scale-105 active:scale-95 cursor-pointer"
+              >
+                <ChevronRight className="w-5 h-5 stroke-[2.4]" />
+              </button>
             </div>
           )}
 
           {/* Guía interactiva inferior */}
           <div className="flex items-center justify-center gap-1.5 pt-2 text-[11px] text-neutral-400">
             <MoveHorizontal className="w-3.5 h-3.5 text-[#C8A45C] animate-pulse" />
-            <span>Desliza cada fila de forma independiente para explorar todo el catálogo</span>
+            <span>Desliza cada fila o usa las flechas laterales para explorar todo el catálogo</span>
           </div>
         </div>
       )}
