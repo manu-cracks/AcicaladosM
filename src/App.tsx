@@ -1,5 +1,7 @@
 import React from 'react';
 import { AppProvider, useApp } from './context/AppContext';
+import { PWAProvider } from './context/PWAContext';
+import { PWAStatusUI } from './components/common/PWAStatusUI';
 import { TicketTermicoModal } from './components/common/TicketTermicoModal';
 import { ImageLightboxModal } from './components/common/ImageLightboxModal';
 import { CartDrawer } from './components/common/CartDrawer';
@@ -168,8 +170,11 @@ const AppContent: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <AppContent />
-    </AppProvider>
+    <PWAProvider>
+      <AppProvider>
+        <AppContent />
+        <PWAStatusUI />
+      </AppProvider>
+    </PWAProvider>
   );
 }

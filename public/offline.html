@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="es" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0A0A0A" />
+    <title>Sin conexión · Acicalados Spa &amp; Barber Shop</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: radial-gradient(circle at top, rgba(200, 164, 92, 0.14), transparent 55%), #0a0a0a;
+        color: #e5e5e5;
+        font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+      .card {
+        width: 100%;
+        max-width: 440px;
+        background: #141414;
+        border: 1px solid rgba(200, 164, 92, 0.35);
+        border-radius: 20px;
+        padding: 32px 28px;
+        text-align: center;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+      }
+      .logo {
+        width: 88px;
+        height: 88px;
+        border-radius: 20px;
+        margin: 0 auto 20px;
+        display: block;
+        border: 1px solid rgba(200, 164, 92, 0.35);
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #e6c875;
+        background: rgba(200, 164, 92, 0.14);
+        border: 1px solid rgba(200, 164, 92, 0.35);
+        margin-bottom: 14px;
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 22px;
+        font-weight: 700;
+        color: #ffffff;
+      }
+      p {
+        margin: 0 0 24px;
+        font-size: 14px;
+        line-height: 1.55;
+        color: #a3a3a3;
+      }
+      button {
+        width: 100%;
+        padding: 12px 18px;
+        border: none;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #dfca8d, #c8a45c);
+        color: #0a0a0a;
+        font-weight: 700;
+        font-size: 14px;
+        cursor: pointer;
+        transition: filter 0.15s ease;
+      }
+      button:hover {
+        filter: brightness(1.08);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img class="logo" src="/icons/pwa-192x192.png" alt="Acicalados Spa & Barber Shop" />
+      <span class="badge">Modo sin conexión</span>
+      <h1>No hay conexión a internet</h1>
+      <p>
+        Acicalados necesita conexión para sincronizar reservas, disponibilidad y datos en tiempo real.
+        Verifica tu red Wi-Fi o datos móviles e intenta nuevamente.
+      </p>
+      <button type="button" onclick="window.location.reload()">Reintentar conexión</button>
+    </main>
+  </body>
+</html>

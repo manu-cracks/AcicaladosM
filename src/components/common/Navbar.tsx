@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
+import { usePWA } from '../../context/PWAContext';
 import { 
   Search, 
   ShoppingBag, 
@@ -16,6 +17,7 @@ import {
   Sparkles,
   MapPin,
   Menu,
+  Download,
 } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
@@ -28,6 +30,8 @@ export const Navbar: React.FC = () => {
     currentUser,
     signOut
   } = useApp();
+  const { canInstall, isIOSInstallable, promptInstall } = usePWA();
+  const showInstallButton = canInstall || isIOSInstallable;
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
@@ -217,6 +221,20 @@ export const Navbar: React.FC = () => {
             <span>Rastrear Reserva</span>
           </button>
           
+          {/* Botón instalar PWA (PC Desktop y Móvil cuando está disponible) */}
+          {showInstallButton && (
+            <button
+              type="button"
+              onClick={() => void promptInstall()}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-[#C8A45C]/15 hover:bg-[#C8A45C]/30 border border-[#C8A45C]/45 text-[#E6C875] text-xs font-semibold transition cursor-pointer shrink-0"
+              title="Instalar Acicalados como aplicación en tu dispositivo"
+              aria-label="Instalar aplicación"
+            >
+              <Download className="w-3.5 h-3.5 text-[#C8A45C]" />
+              <span className="hidden xl:inline">Instalar App</span>
+            </button>
+          )}
+
           {/* Ícono de búsqueda (lupa) */}
           <button
             type="button"
@@ -601,8 +619,22 @@ export const Navbar: React.FC = () => {
               </div>
             </div>
 
-            {/* Bottom: Cerrar Sesión & Footer Info */}
+            {/* Bottom: Instalar App, Cerrar Sesión & Footer Info */}
             <div className="pt-4 space-y-3">
+              {showInstallButton && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void promptInstall();
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-[#C8A45C]/15 hover:bg-[#C8A45C]/25 text-[#E6C875] border border-[#C8A45C]/45 transition-colors cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-[#C8A45C]" />
+                  <span>Instalar App en Dispositivo</span>
+                </button>
+              )}
+
               {/* Opción de Cerrar Sesión (al fondo, sutilmente separada con divisor limpio) */}
               {isAuthenticated && (
                 <div className="pt-2 border-t border-[#C8A45C]/20">

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { usePWA } from '../../context/PWAContext';
 import {
   Home,
   Calendar,
@@ -17,10 +18,12 @@ import {
   ChevronRight,
   Menu,
   X,
+  Download,
 } from 'lucide-react';
 
 export const AdminSidebar: React.FC = () => {
   const { activeView, setActiveView, currentRole, currentUser, signOut } = useApp();
+  const { canInstall, isIOSInstallable, promptInstall } = usePWA();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   // Exact 11 short, concise module names in this exact order:
@@ -250,6 +253,21 @@ export const AdminSidebar: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {(canInstall || isIOSInstallable) && (
+            <button
+              id="sidebar-install-pwa-btn"
+              type="button"
+              onClick={() => {
+                setMobileDrawerOpen(false);
+                void promptInstall();
+              }}
+              className="w-full mb-2 py-2 px-3 rounded-lg text-xs font-semibold text-[#E6C875] hover:text-black bg-[#C8A45C]/15 hover:bg-[#C8A45C] border border-[#C8A45C]/40 flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Instalar App</span>
+            </button>
+          )}
 
           {/* Botón independiente para Cerrar Sesión */}
           <button
