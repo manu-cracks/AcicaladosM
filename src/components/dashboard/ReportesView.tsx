@@ -1004,7 +1004,7 @@ Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}`;
               {formatSoles(totalIngresosCents)}
             </span>
             <span className="text-[11px] text-neutral-400 block">
-              Efectivo real en caja (Servicios + Ventas)
+              Efectivo real en caja (Servicios + Ventas + Vestuario)
             </span>
           </div>
 

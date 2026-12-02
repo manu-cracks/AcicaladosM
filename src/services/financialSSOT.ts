@@ -65,7 +65,8 @@ export interface FinancialMetrics {
   yapeVestuarioCents: number;          // Porción digital de Vestuario (solo alquileres, sin garantías)
   efectivoServiciosCents: number;      // Efectivo real de Reservas (Spa + Barbería)
   efectivoVentasCents: number;         // Efectivo real de Ventas de Mostrador
-  totalIngresosEfectivoCents: number;  // Exclusivamente Efectivo (Servicios + Ventas; Vestuario aislado)
+  efectivoVestuarioCents: number;      // Efectivo real de Vestuario (alquileres + retenciones confirmadas)
+  totalIngresosEfectivoCents: number;  // Exclusivamente Efectivo (Servicios + Ventas + Vestuario)
   gananciaNetaEfectivoCents: number;   // totalIngresosEfectivoCents - totalEgresosCents
 
   // Citas y Auditoría
@@ -611,6 +612,7 @@ export function calculateFinancialMetrics(params: {
   //   (no devuelta al cliente por daños/retrasos).
   let vestuarioCents = 0;
   let vestuarioCount = 0;
+  let efectivoVestuarioCents = 0;
   let yapeVestuarioCents = 0;
   const filteredDressRentals: DressRental[] = [];
 
@@ -655,9 +657,10 @@ export function calculateFinancialMetrics(params: {
       const cobradoBase = adelantoCobrado + saldoCobrado;
 
       // Porción digital (Yape / Transferencia / Mixto) exclusiva de ingresos de alquiler (sin garantías)
-      if (cobradoBase > 0) {
-        yapeVestuarioCents += getDressRentalDigitalCents(r, adelantoCobrado, saldoCobrado);
-      }
+      const digitalVestuarioItem = cobradoBase > 0
+        ? getDressRentalDigitalCents(r, adelantoCobrado, saldoCobrado)
+        : 0;
+      yapeVestuarioCents += digitalVestuarioItem;
 
       // b) Garantías Retenidas (Regla estricta de exclusión de custodia):
       // Las garantías en custodia (ej. guarantee_cents mientras está reservado/entregado) NO se consideran ingresos.
@@ -684,6 +687,9 @@ export function calculateFinancialMetrics(params: {
         }
       }
 
+      // Efectivo real de Vestuario = porción en efectivo del alquiler + retenciones confirmadas por daños/mora
+      efectivoVestuarioCents += Math.max(0, cobradoBase - digitalVestuarioItem) + retencionCobrada;
+
       const totalItemCents = cobradoBase + retencionCobrada;
       if (totalItemCents > 0 || isCreationInRange) {
         vestuarioCents += totalItemCents;
@@ -700,8 +706,9 @@ export function calculateFinancialMetrics(params: {
   // Consolidado Digital Total (YAPE: Servicios + Ventas + Vestuario)
   const yapeDigitalCents = yapeServiciosCents + yapeVentasCents + yapeVestuarioCents;
 
-  // Total Ingresos Cobrados Exclusivamente en Efectivo (Servicios + Ventas; Vestuario aislado)
-  const totalIngresosEfectivoCents = efectivoServiciosCents + efectivoVentasCents;
+  // Total Ingresos Cobrados Exclusivamente en Efectivo (Servicios + Ventas + Vestuario)
+  const totalIngresosEfectivoCents =
+    efectivoServiciosCents + efectivoVentasCents + efectivoVestuarioCents;
 
   // 6. Egresos Operativos Activos (excluye estrictamente ANULADOS)
   const filteredExpenses = expenses.filter((e) => {
@@ -752,6 +759,7 @@ export function calculateFinancialMetrics(params: {
     yapeVestuarioCents,
     efectivoServiciosCents,
     efectivoVentasCents,
+    efectivoVestuarioCents,
     totalIngresosEfectivoCents,
     gananciaNetaEfectivoCents,
     citasCount: validBookings.length,
