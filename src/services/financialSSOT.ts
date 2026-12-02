@@ -6,6 +6,8 @@ import {
   Expense,
   Service,
   DressRental,
+  DressRentalPaymentDetails,
+  PaymentLog,
   BookingServiceItem,
   Employee,
   getBookingCollectedAmountCents,
@@ -55,6 +57,16 @@ export interface FinancialMetrics {
   totalEgresosCents: number;           // Tarjeta "TOTAL EGRESOS OPERATIVOS"
   egresosCount: number;
   balanceNetoCents: number;            // Tarjeta "GANANCIA NETA" / "BALANCE NETO"
+
+  // Desglose Efectivo vs Digital (Yape / Transferencia / Porción digital de Mixtos)
+  yapeDigitalCents: number;            // Tarjeta "YAPE" (Servicios + Ventas + Vestuario)
+  yapeServiciosCents: number;          // Porción digital de Reservas (Spa + Barbería)
+  yapeVentasCents: number;             // Porción digital de Ventas de Mostrador
+  yapeVestuarioCents: number;          // Porción digital de Vestuario (solo alquileres, sin garantías)
+  efectivoServiciosCents: number;      // Efectivo real de Reservas (Spa + Barbería)
+  efectivoVentasCents: number;         // Efectivo real de Ventas de Mostrador
+  totalIngresosEfectivoCents: number;  // Exclusivamente Efectivo (Servicios + Ventas; Vestuario aislado)
+  gananciaNetaEfectivoCents: number;   // totalIngresosEfectivoCents - totalEgresosCents
 
   // Citas y Auditoría
   citasCount: number;                  // Total citas activas en el periodo
@@ -252,6 +264,159 @@ export function resolveDateRangeLima(filter: string = 'hoy'): DateRangeLima {
 }
 
 /**
+ * Desglosa el monto cobrado de una reserva en Efectivo vs Digital (Yape / Transferencia).
+ * - Prioriza los registros activos de `payment_logs` vinculados a la reserva (soporta múltiples pagos y Mixto).
+ * - En pagos Mixto, `cash_cents` almacena exactamente la porción en efectivo; el resto (`amount_cents - cash_cents`)
+ *   corresponde a la porción digital (Yape y/o Transferencia), cubriendo los 3 casos mixtos sin error de redondeo.
+ */
+function splitBookingCashAndDigitalCents(
+  booking: Booking,
+  bookingCollectedCents: number,
+  bookingLogs: PaymentLog[]
+): { cashCents: number; digitalCents: number } {
+  if (bookingCollectedCents <= 0) {
+    return { cashCents: 0, digitalCents: 0 };
+  }
+
+  const activeLogs = bookingLogs.filter((l) => !l.voided && (l.amount_cents || 0) > 0);
+  if (activeLogs.length > 0) {
+    let logsCash = 0;
+    let logsDigital = 0;
+
+    for (const log of activeLogs) {
+      const amt = Math.max(0, Math.round(log.amount_cents || 0));
+      const method = (log.payment_method || '').trim().toLowerCase();
+
+      if (method === 'yape' || method === 'transferencia') {
+        logsDigital += amt;
+      } else if (method === 'mixto') {
+        const cashPart = Math.max(0, Math.min(amt, Math.round(log.cash_cents || 0)));
+        const digitalPart = Math.max(0, amt - cashPart);
+        logsCash += cashPart;
+        logsDigital += digitalPart;
+      } else {
+        logsCash += amt;
+      }
+    }
+
+    const logsTotal = logsCash + logsDigital;
+    if (logsTotal > 0) {
+      if (logsTotal === bookingCollectedCents) {
+        return { cashCents: logsCash, digitalCents: logsDigital };
+      }
+      const proratedCash = Math.round((bookingCollectedCents * logsCash) / logsTotal);
+      const clampedCash = Math.max(0, Math.min(bookingCollectedCents, proratedCash));
+      return { cashCents: clampedCash, digitalCents: bookingCollectedCents - clampedCash };
+    }
+  }
+
+  // Fallback directo desde las columnas de la reserva cuando no existen logs en memoria
+  const method = (booking.payment_method || '').trim().toLowerCase();
+  if (method === 'yape' || method === 'transferencia') {
+    return { cashCents: 0, digitalCents: bookingCollectedCents };
+  }
+  if (method === 'mixto') {
+    const cashPart = Math.max(0, Math.min(bookingCollectedCents, Math.round(booking.cash_cents || 0)));
+    return { cashCents: cashPart, digitalCents: bookingCollectedCents - cashPart };
+  }
+  return { cashCents: bookingCollectedCents, digitalCents: 0 };
+}
+
+/**
+ * Desglosa una Venta de Mostrador en Efectivo vs Digital (Yape / Transferencia / Mixto).
+ */
+function splitVentaCashAndDigitalCents(v: VentaMostrador): { cashCents: number; digitalCents: number } {
+  const totalCents = Math.max(0, Math.round(v.total_price_cents || 0));
+  if (totalCents <= 0) return { cashCents: 0, digitalCents: 0 };
+
+  const method = (v.payment_method || '').trim().toLowerCase();
+  if (method === 'yape' || method === 'transferencia') {
+    return { cashCents: 0, digitalCents: totalCents };
+  }
+  if (method === 'mixto') {
+    let rawCashCents = 0;
+    if (v.cash_cents != null) {
+      rawCashCents = Math.round(v.cash_cents);
+    } else if (v.monto_efectivo != null) {
+      rawCashCents = Math.round(Number(v.monto_efectivo) * 100);
+    } else if (v.detalles_pago && typeof v.detalles_pago === 'object' && v.detalles_pago.efectivo != null) {
+      rawCashCents = Math.round(Number(v.detalles_pago.efectivo) * 100);
+    }
+    const cashPart = Math.max(0, Math.min(totalCents, rawCashCents));
+    return { cashCents: cashPart, digitalCents: totalCents - cashPart };
+  }
+  return { cashCents: totalCents, digitalCents: 0 };
+}
+
+/**
+ * Extrae el monto digital (Yape / Transferencia / porción digital de Mixto) de un alquiler de Vestuario.
+ * - Respeta la separación temporal (Adelanto en `created_at` y Saldo en `fecha_entrega`).
+ * - Contabiliza exclusivamente ingresos de alquiler (nunca garantías reembolsables ni retenciones).
+ */
+function parseDressPaymentDetails(raw: unknown): DressRentalPaymentDetails | null {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as DressRentalPaymentDetails) : null;
+    } catch {
+      return null;
+    }
+  }
+  return typeof raw === 'object' ? (raw as DressRentalPaymentDetails) : null;
+}
+
+function extractDigitalFromDressDetails(
+  amountCents: number,
+  details: DressRentalPaymentDetails | null,
+  fallbackIsDigital: boolean
+): number {
+  if (amountCents <= 0) return 0;
+  if (!details || !details.metodo) {
+    return fallbackIsDigital ? amountCents : 0;
+  }
+
+  const metodo = String(details.metodo).trim().toLowerCase();
+  if (metodo === 'yape' || metodo === 'transferencia') {
+    return amountCents;
+  }
+  if (metodo === 'mixto') {
+    const yapeSoles = Number(details.monto_yape || 0);
+    const transfSoles = Number((details as any).monto_transferencia || 0);
+    const efecSoles = Number(details.monto_efectivo || 0);
+
+    if (yapeSoles + transfSoles > 0) {
+      return Math.max(0, Math.min(amountCents, Math.round((yapeSoles + transfSoles) * 100)));
+    }
+    if (efecSoles > 0) {
+      return Math.max(0, amountCents - Math.round(efecSoles * 100));
+    }
+    return 0;
+  }
+  return 0;
+}
+
+function getDressRentalDigitalCents(
+  r: DressRental,
+  adelantoCobradoCents: number,
+  saldoCobradoCents: number
+): number {
+  let digital = 0;
+
+  if (adelantoCobradoCents > 0) {
+    const dp = parseDressPaymentDetails(r.detalles_pago);
+    digital += extractDigitalFromDressDetails(adelantoCobradoCents, dp, r.origin === 'web');
+  }
+
+  if (saldoCobradoCents > 0) {
+    const dpSaldo = parseDressPaymentDetails((r as any).detalles_pago_saldo);
+    digital += extractDigitalFromDressDetails(saldoCobradoCents, dpSaldo, false);
+  }
+
+  return digital;
+}
+
+/**
  * MOTOR FINANCIERO CENTRALIZADO (Single Source of Truth - SSOT)
  *
  * Implementa de manera unificada:
@@ -269,6 +434,7 @@ export function calculateFinancialMetrics(params: {
   expenses: Expense[];
   services: Service[];
   dressRentals?: DressRental[];
+  paymentLogs?: PaymentLog[];
   options?: FinancialFilterOptions;
 }): FinancialMetrics {
   const {
@@ -278,6 +444,7 @@ export function calculateFinancialMetrics(params: {
     expenses,
     services,
     dressRentals = [],
+    paymentLogs = [],
     options = {},
   } = params;
 
@@ -307,11 +474,25 @@ export function calculateFinancialMetrics(params: {
   // Citas con confirmación financiera efectiva
   const confirmedBookings = validBookings.filter((b) => isBookingConfirmedPayment(b));
 
+  // Índice rápido de logs de pago por booking_id para desglose exacto Efectivo vs Digital
+  const logsByBookingId = new Map<string, PaymentLog[]>();
+  for (const log of paymentLogs) {
+    if (!log.booking_id || log.voided) continue;
+    const existing = logsByBookingId.get(log.booking_id);
+    if (existing) {
+      existing.push(log);
+    } else {
+      logsByBookingId.set(log.booking_id, [log]);
+    }
+  }
+
   // 2. Desglose de Ingresos por Servicios a Nivel de Ítems (Regla de Citas Mixtas)
   let barberiaCents = 0;
   let spaCents = 0;
   let barberiaCount = 0;
   let spaCount = 0;
+  let efectivoServiciosCents = 0;
+  let yapeServiciosCents = 0;
 
   validBookings.forEach((b) => {
     // REGLA DE PAGOS CONFIRMADOS:
@@ -322,12 +503,16 @@ export function calculateFinancialMetrics(params: {
     }
 
     const servicesWithCollected = getBookingServicesWithCollectedCents(b);
+    let bookingTotalCollected = 0;
+    let bookingMatchedCollected = 0;
 
     servicesWithCollected.forEach((srv) => {
       // Ignorar servicios sin recaudación efectiva cobrada
       if ((srv.collected_cents || 0) <= 0) {
         return;
       }
+
+      bookingTotalCollected += srv.collected_cents;
 
       // FILTRADO A NIVEL DE ÍTEM (Detalle de Reserva):
       // En reservas mixtas, cada ítem puede pertenecer a un colaborador distinto.
@@ -347,6 +532,8 @@ export function calculateFinancialMetrics(params: {
           return;
         }
       }
+
+      bookingMatchedCollected += srv.collected_cents;
 
       const itemCategory = getServiceCategory(
         { service_id: srv.service_id, service_name: srv.service_name },
@@ -368,6 +555,24 @@ export function calculateFinancialMetrics(params: {
         barberiaCount += 1;
       }
     });
+
+    // Desglose Efectivo vs Digital (Yape / Transferencia) para los ítems cobrados de esta reserva
+    if (bookingMatchedCollected > 0 && bookingTotalCollected > 0) {
+      const { cashCents, digitalCents } = splitBookingCashAndDigitalCents(
+        b,
+        bookingTotalCollected,
+        logsByBookingId.get(b.id) || []
+      );
+      if (bookingMatchedCollected === bookingTotalCollected) {
+        efectivoServiciosCents += cashCents;
+        yapeServiciosCents += digitalCents;
+      } else {
+        const empCash = Math.round((bookingMatchedCollected * cashCents) / bookingTotalCollected);
+        const clampedEmpCash = Math.max(0, Math.min(bookingMatchedCollected, empCash));
+        efectivoServiciosCents += clampedEmpCash;
+        yapeServiciosCents += bookingMatchedCollected - clampedEmpCash;
+      }
+    }
   });
 
   const ingresosServiciosCents = barberiaCents + spaCents;
@@ -382,9 +587,18 @@ export function calculateFinancialMetrics(params: {
     return vDate >= startDate && vDate <= endDate;
   });
 
-  const ventasMostradorCents = employeeId
-    ? 0
-    : filteredVentas.reduce((acc, v) => acc + (v.total_price_cents || 0), 0);
+  let ventasMostradorCents = 0;
+  let efectivoVentasCents = 0;
+  let yapeVentasCents = 0;
+
+  if (!employeeId) {
+    filteredVentas.forEach((v) => {
+      ventasMostradorCents += v.total_price_cents || 0;
+      const { cashCents, digitalCents } = splitVentaCashAndDigitalCents(v);
+      efectivoVentasCents += cashCents;
+      yapeVentasCents += digitalCents;
+    });
+  }
 
   // 4. Módulo de Vestuario (AISLAMIENTO FINANCIERO ESTRICTO)
   // Las finanzas de Vestuario cuentan con su propio ecosistema independiente
@@ -397,6 +611,7 @@ export function calculateFinancialMetrics(params: {
   //   (no devuelta al cliente por daños/retrasos).
   let vestuarioCents = 0;
   let vestuarioCount = 0;
+  let yapeVestuarioCents = 0;
   const filteredDressRentals: DressRental[] = [];
 
   if (!employeeId) {
@@ -439,6 +654,11 @@ export function calculateFinancialMetrics(params: {
 
       const cobradoBase = adelantoCobrado + saldoCobrado;
 
+      // Porción digital (Yape / Transferencia / Mixto) exclusiva de ingresos de alquiler (sin garantías)
+      if (cobradoBase > 0) {
+        yapeVestuarioCents += getDressRentalDigitalCents(r, adelantoCobrado, saldoCobrado);
+      }
+
       // b) Garantías Retenidas (Regla estricta de exclusión de custodia):
       // Las garantías en custodia (ej. guarantee_cents mientras está reservado/entregado) NO se consideran ingresos.
       // ÚNICA Y EXCLUSIVAMENTE cuando el proceso cambie a 'finalizado' y se confirme retención (penalidad por daños/mora).
@@ -477,6 +697,12 @@ export function calculateFinancialMetrics(params: {
   // AISLAMIENTO ESTRICTO: Vestuario NO se suma ni cruza con finanzas del salón
   const totalIngresosCents = ingresosServiciosCents + ventasMostradorCents;
 
+  // Consolidado Digital Total (YAPE: Servicios + Ventas + Vestuario)
+  const yapeDigitalCents = yapeServiciosCents + yapeVentasCents + yapeVestuarioCents;
+
+  // Total Ingresos Cobrados Exclusivamente en Efectivo (Servicios + Ventas; Vestuario aislado)
+  const totalIngresosEfectivoCents = efectivoServiciosCents + efectivoVentasCents;
+
   // 6. Egresos Operativos Activos (excluye estrictamente ANULADOS)
   const filteredExpenses = expenses.filter((e) => {
     if (!isExpenseActive(e)) return false;
@@ -493,6 +719,7 @@ export function calculateFinancialMetrics(params: {
 
   // 7. Balance Neto de Caja / Ganancia Neta
   const balanceNetoCents = totalIngresosCents - totalEgresosCents;
+  const gananciaNetaEfectivoCents = totalIngresosEfectivoCents - totalEgresosCents;
 
   // 8. Saldos por Cobrar
   const saldosPorCobrarCents = validBookings.reduce((acc, b) => {
@@ -519,6 +746,14 @@ export function calculateFinancialMetrics(params: {
     totalEgresosCents,
     egresosCount: filteredExpenses.length,
     balanceNetoCents,
+    yapeDigitalCents,
+    yapeServiciosCents,
+    yapeVentasCents,
+    yapeVestuarioCents,
+    efectivoServiciosCents,
+    efectivoVentasCents,
+    totalIngresosEfectivoCents,
+    gananciaNetaEfectivoCents,
     citasCount: validBookings.length,
     citasConfirmadasCount: confirmedBookings.length,
     saldosPorCobrarCents,
@@ -537,7 +772,7 @@ export function useFinancialSSOT(
   dateFilter: string = 'hoy',
   options?: FinancialFilterOptions
 ): FinancialMetrics {
-  const { bookings, ventasMostrador, expenses, services, dressRentals, employees } = useApp();
+  const { bookings, ventasMostrador, expenses, services, dressRentals, paymentLogs, employees } = useApp();
   const empId = options?.employeeId;
   const empArea = options?.employeeArea;
   const empName =
@@ -552,6 +787,7 @@ export function useFinancialSSOT(
       expenses,
       services,
       dressRentals,
+      paymentLogs,
       options: { employeeId: empId, employeeArea: empArea, employeeName: empName },
     });
   }, [
@@ -561,6 +797,7 @@ export function useFinancialSSOT(
     expenses,
     services,
     dressRentals,
+    paymentLogs,
     empId,
     empArea,
     empName,

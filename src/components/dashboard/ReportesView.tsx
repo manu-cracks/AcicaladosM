@@ -32,6 +32,7 @@ import {
   Search,
   FileText,
   ShieldCheck,
+  Smartphone,
 } from 'lucide-react';
 import { DashboardSkeleton } from './DashboardSkeleton';
 
@@ -171,8 +172,9 @@ export const ReportesView: React.FC = () => {
     vestuarioCents,
     vestuarioCount,
     totalEgresosCents: egresosCents,
-    totalIngresosCents,
-    balanceNetoCents: gananciaNetaCents,
+    totalIngresosEfectivoCents: totalIngresosCents,
+    gananciaNetaEfectivoCents: gananciaNetaCents,
+    yapeDigitalCents,
     filteredBookings: dayBookings,
     filteredVentas: dayVentas,
     filteredExpenses: dayExpenses,
@@ -379,9 +381,10 @@ Ingresos por Vestuario:
 - Alquileres y Retenciones: ${formatSolesText(vestuarioCents)}
 
 Total Atenciones: ${totalAtenciones}
-Total Ingresos del Día: ${formatSolesText(totalIngresosCents)}
+Total Ingresos Cobrados (Efectivo): ${formatSolesText(totalIngresosCents)}
+YAPE (Ingresos Digitales): ${formatSolesText(yapeDigitalCents)}
 Total Egresos: ${formatSolesText(egresosCents)}
-Ganancia Neta: ${formatSolesText(gananciaNetaCents)}`;
+Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}`;
   }, [
     formattedDateLima,
     specialistProduction,
@@ -389,6 +392,7 @@ Ganancia Neta: ${formatSolesText(gananciaNetaCents)}`;
     vestuarioCents,
     totalAtenciones,
     totalIngresosCents,
+    yapeDigitalCents,
     egresosCents,
     gananciaNetaCents,
   ]);
@@ -468,14 +472,24 @@ Ganancia Neta: ${formatSolesText(gananciaNetaCents)}`;
       doc.text('1. RESUMEN FINANCIERO Y OPERATIVO DEL DÍA', 14, y);
       y += 5;
 
-      // Cuadrícula de Métricas Financieras (2 filas x 3 columnas)
-      const metricsData = [
-        { label: 'Total Ingresos Cobrados', value: formatSolesText(totalIngresosCents), highlight: true },
+      // Cuadrícula de Métricas Financieras (3 filas x 3 columnas = 9 KPIs)
+      const metricsData: Array<{
+        label: string;
+        value: string;
+        highlight?: boolean;
+        isYape?: boolean;
+        isExpense?: boolean;
+        isNet?: boolean;
+      }> = [
+        { label: 'Total Ingresos Cobrados (Efectivo)', value: formatSolesText(totalIngresosCents), highlight: true },
+        { label: 'YAPE (Ingresos Digitales)', value: formatSolesText(yapeDigitalCents), isYape: true },
+        { label: 'Ganancia Neta (Efectivo)', value: formatSolesText(gananciaNetaCents), isNet: true },
         { label: 'Ingresos por Spa', value: formatSolesText(spaCents) },
         { label: 'Ingresos por Barbería', value: formatSolesText(barberiaCents) },
         { label: 'Ventas de Mostrador', value: formatSolesText(ventasCents) },
+        { label: 'Ingresos por Vestuario', value: formatSolesText(vestuarioCents) },
         { label: 'Egresos Operativos', value: formatSolesText(egresosCents), isExpense: true },
-        { label: 'Ganancia Neta', value: formatSolesText(gananciaNetaCents), isNet: true },
+        { label: 'Total Atenciones del Día', value: `${totalAtenciones} servicio(s)` },
       ];
 
       const boxWidth = (pageWidth - 28 - 8) / 3;
@@ -490,6 +504,9 @@ Ganancia Neta: ${formatSolesText(gananciaNetaCents)}`;
         if (m.highlight) {
           doc.setFillColor(247, 243, 232);
           doc.setDrawColor(200, 164, 92);
+        } else if (m.isYape) {
+          doc.setFillColor(246, 240, 252);
+          doc.setDrawColor(147, 51, 234);
         } else if (m.isNet) {
           doc.setFillColor(240, 249, 244);
           doc.setDrawColor(34, 197, 94);
@@ -505,7 +522,7 @@ Ganancia Neta: ${formatSolesText(gananciaNetaCents)}`;
         doc.roundedRect(bx, by, boxWidth, boxHeight, 2, 2, 'FD');
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7.5);
+        doc.setFontSize(7.2);
         doc.setTextColor(90, 90, 90);
         doc.text(m.label, bx + 3, by + 5);
 
@@ -513,6 +530,8 @@ Ganancia Neta: ${formatSolesText(gananciaNetaCents)}`;
         doc.setFontSize(11);
         if (m.highlight) {
           doc.setTextColor(160, 120, 40);
+        } else if (m.isYape) {
+          doc.setTextColor(107, 33, 168);
         } else if (m.isNet) {
           doc.setTextColor(22, 101, 52);
         } else if (m.isExpense) {
@@ -523,7 +542,7 @@ Ganancia Neta: ${formatSolesText(gananciaNetaCents)}`;
         doc.text(m.value, bx + 3, by + 12);
       });
 
-      y += boxHeight * 2 + 10;
+      y += boxHeight * 3 + 12;
 
       // Indicadores Operativos Rápidos
       doc.setFont('helvetica', 'bold');
@@ -917,6 +936,16 @@ Ganancia Neta: ${formatSolesText(gananciaNetaCents)}`;
                 <span>{spaCount} servicio(s) atendido(s) en la fecha</span>
                 <span className="text-[11px] text-emerald-400 font-medium">Recaudación real cobrada</span>
               </div>
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-purple-900/20 text-[11px]">
+                <div className="bg-black/30 rounded-lg px-2.5 py-1.5 border border-[#C8A45C]/25 flex items-center justify-between">
+                  <span className="text-neutral-400">Efectivo:</span>
+                  <span className="font-mono font-bold text-[#E6C875]">{formatSoles(totalIngresosCents)}</span>
+                </div>
+                <div className="bg-black/30 rounded-lg px-2.5 py-1.5 border border-fuchsia-700/35 flex items-center justify-between">
+                  <span className="text-neutral-400">Yape / Digital:</span>
+                  <span className="font-mono font-bold text-fuchsia-300">{formatSoles(yapeDigitalCents)}</span>
+                </div>
+              </div>
             </div>
           )}
 
@@ -944,13 +973,23 @@ Ganancia Neta: ${formatSolesText(gananciaNetaCents)}`;
                 <span>{barberiaCount} corte(s) y perfilado(s) en la fecha</span>
                 <span className="text-[11px] text-emerald-400 font-medium">Recaudación real cobrada</span>
               </div>
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-neutral-800/70 text-[11px]">
+                <div className="bg-black/30 rounded-lg px-2.5 py-1.5 border border-[#C8A45C]/25 flex items-center justify-between">
+                  <span className="text-neutral-400">Efectivo:</span>
+                  <span className="font-mono font-bold text-[#E6C875]">{formatSoles(totalIngresosCents)}</span>
+                </div>
+                <div className="bg-black/30 rounded-lg px-2.5 py-1.5 border border-fuchsia-700/35 flex items-center justify-between">
+                  <span className="text-neutral-400">Yape / Digital:</span>
+                  <span className="font-mono font-bold text-fuchsia-300">{formatSoles(yapeDigitalCents)}</span>
+                </div>
+              </div>
             </div>
           )}
         </div>
       ) : (
-        /* Caso A: Sin selección / "Todos": Muestra todas las 8 tarjetas del panel analítico */
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 transition-all duration-300">
-          {/* Métrica 1: Total Ingresos Cobrados */}
+        /* Caso A: Sin selección / "Todos": Muestra las 9 tarjetas del panel analítico en grilla 3x3 */
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 transition-all duration-300">
+          {/* Métrica 1: Total Ingresos Cobrados (Solo Efectivo: Servicios + Ventas) */}
           <div className="bg-gradient-to-br from-[#1A1A1A] to-[#121212] border border-[#C8A45C]/45 rounded-2xl p-4 sm:p-5 space-y-2 shadow-xl relative overflow-hidden group">
             <div className="absolute top-0 right-0 w-24 h-24 bg-[#C8A45C]/10 rounded-full blur-2xl group-hover:bg-[#C8A45C]/20 transition-all pointer-events-none" />
             <div className="flex items-center justify-between">
@@ -965,7 +1004,26 @@ Ganancia Neta: ${formatSolesText(gananciaNetaCents)}`;
               {formatSoles(totalIngresosCents)}
             </span>
             <span className="text-[11px] text-neutral-400 block">
-              Recaudado real (Servicios + Ventas)
+              Efectivo real en caja (Servicios + Ventas)
+            </span>
+          </div>
+
+          {/* Métrica 2 (NUEVA): YAPE (Consolidado Digital Total: Servicios + Ventas + Vestuario) */}
+          <div className="bg-gradient-to-br from-[#1C1426] to-[#121212] border border-[#C8A45C]/40 hover:border-fuchsia-500/50 rounded-2xl p-4 sm:p-5 space-y-2 shadow-xl relative overflow-hidden group transition">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-fuchsia-500/10 rounded-full blur-2xl group-hover:bg-fuchsia-500/20 transition-all pointer-events-none" />
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-fuchsia-200 uppercase tracking-wider">
+                YAPE
+              </span>
+              <div className="w-8 h-8 rounded-lg bg-fuchsia-950/60 text-fuchsia-300 border border-fuchsia-700/50 flex items-center justify-center">
+                <Smartphone className="w-4 h-4" />
+              </div>
+            </div>
+            <span className="font-serif-luxury text-2xl sm:text-3xl font-bold text-fuchsia-300 block">
+              {formatSoles(yapeDigitalCents)}
+            </span>
+            <span className="text-[11px] text-neutral-400 block">
+              Ingresos digitales (Servicios + Ventas + Vestuario)
             </span>
           </div>
 
