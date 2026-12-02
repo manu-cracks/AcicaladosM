@@ -483,6 +483,10 @@ export interface LightboxData {
   code?: string;
   price?: string;
   metadata?: string;
+  /** Lista ordenada opcional para navegación continua dentro del visor */
+  items?: LightboxData[];
+  /** Índice inicial activo dentro de items */
+  initialIndex?: number;
 }
 
 /**
