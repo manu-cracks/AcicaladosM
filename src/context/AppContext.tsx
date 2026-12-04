@@ -801,12 +801,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       }
 
-      // 7. Pagos
-      const { data: dbPayments } = await supabase
-        .from('payment_logs')
-        .select('*')
-        .order('created_at', { ascending: false });
-      if (dbPayments) {
+      // 7. Pagos (carga paginada para superar el límite por defecto de 1,000 filas de Supabase/PostgREST)
+      const PAYMENTS_PAGE_SIZE = 1000;
+      const dbPayments: any[] = [];
+      let paymentsFrom = 0;
+      let paymentsFetchOk = true;
+      while (true) {
+        const { data: paymentChunk, error: paymentErr } = await supabase
+          .from('payment_logs')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(paymentsFrom, paymentsFrom + PAYMENTS_PAGE_SIZE - 1);
+        if (paymentErr) {
+          paymentsFetchOk = false;
+          break;
+        }
+        if (!paymentChunk || paymentChunk.length === 0) break;
+        dbPayments.push(...paymentChunk);
+        if (paymentChunk.length < PAYMENTS_PAGE_SIZE) break;
+        paymentsFrom += PAYMENTS_PAGE_SIZE;
+      }
+      if (paymentsFetchOk) {
         setPaymentLogs(
           dbPayments.map((p: any) => ({
             id: p.id,

@@ -557,24 +557,81 @@ export function calculateFinancialMetrics(params: {
       }
     });
 
-    // Desglose Efectivo vs Digital (Yape / Transferencia) para los ítems cobrados de esta reserva
+    // Desglose Efectivo vs Digital (Yape / Transferencia) para Servicios:
+    // - Si hay filtro por empleado: prorratea sobre los ítems atendidos del día (booking_date).
+    // - Si es vista global (caja diaria): usa la fecha real de pago (payment_logs.created_at) abajo,
+    //   y aquí solo aplica fallback para reservas históricas sin ningún registro en payment_logs.
     if (bookingMatchedCollected > 0 && bookingTotalCollected > 0) {
-      const { cashCents, digitalCents } = splitBookingCashAndDigitalCents(
-        b,
-        bookingTotalCollected,
-        logsByBookingId.get(b.id) || []
-      );
-      if (bookingMatchedCollected === bookingTotalCollected) {
+      const bookingLogs = logsByBookingId.get(b.id) || [];
+      if (employeeId) {
+        const { cashCents, digitalCents } = splitBookingCashAndDigitalCents(
+          b,
+          bookingTotalCollected,
+          bookingLogs
+        );
+        if (bookingMatchedCollected === bookingTotalCollected) {
+          efectivoServiciosCents += cashCents;
+          yapeServiciosCents += digitalCents;
+        } else {
+          const empCash = Math.round((bookingMatchedCollected * cashCents) / bookingTotalCollected);
+          const clampedEmpCash = Math.max(0, Math.min(bookingMatchedCollected, empCash));
+          efectivoServiciosCents += clampedEmpCash;
+          yapeServiciosCents += bookingMatchedCollected - clampedEmpCash;
+        }
+      } else if (bookingLogs.length === 0) {
+        const { cashCents, digitalCents } = splitBookingCashAndDigitalCents(
+          b,
+          bookingTotalCollected,
+          []
+        );
         efectivoServiciosCents += cashCents;
         yapeServiciosCents += digitalCents;
-      } else {
-        const empCash = Math.round((bookingMatchedCollected * cashCents) / bookingTotalCollected);
-        const clampedEmpCash = Math.max(0, Math.min(bookingMatchedCollected, empCash));
-        efectivoServiciosCents += clampedEmpCash;
-        yapeServiciosCents += bookingMatchedCollected - clampedEmpCash;
       }
     }
   });
+
+  // Flujo de Caja Real para Servicios (vista global): contabiliza Efectivo y YAPE
+  // según la fecha exacta en que ingresó cada pago (payment_logs.created_at en America/Lima),
+  // incluyendo adelantos recibidos hoy para citas futuras y saldos cobrados hoy.
+  if (!employeeId) {
+    const cancelledOrExpiredBookingIds = new Set<string>();
+    for (const b of bookings) {
+      if (
+        b.status === 'cancelada' ||
+        b.status === 'cancelled' ||
+        b.status === 'expirada' ||
+        Boolean(b.cancelled_at) ||
+        Boolean(b.expired_at)
+      ) {
+        cancelledOrExpiredBookingIds.add(b.id);
+      }
+    }
+
+    for (const log of paymentLogs) {
+      if (log.voided || (log.amount_cents || 0) <= 0) continue;
+      if (log.booking_id && cancelledOrExpiredBookingIds.has(log.booking_id)) continue;
+
+      const payDate = getLimaDateFromTimestamp(log.created_at);
+      const isPayInRange = isExact && exactDate
+        ? payDate === exactDate
+        : Boolean(startDate && endDate && payDate >= startDate && payDate <= endDate);
+
+      if (!isPayInRange) continue;
+
+      const amt = Math.max(0, Math.round(log.amount_cents || 0));
+      const method = (log.payment_method || '').trim().toLowerCase();
+
+      if (method === 'yape' || method === 'transferencia') {
+        yapeServiciosCents += amt;
+      } else if (method === 'mixto') {
+        const cashPart = Math.max(0, Math.min(amt, Math.round(log.cash_cents || 0)));
+        efectivoServiciosCents += cashPart;
+        yapeServiciosCents += Math.max(0, amt - cashPart);
+      } else {
+        efectivoServiciosCents += amt;
+      }
+    }
+  }
 
   const ingresosServiciosCents = barberiaCents + spaCents;
 
