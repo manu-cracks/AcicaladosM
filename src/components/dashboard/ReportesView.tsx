@@ -172,9 +172,17 @@ export const ReportesView: React.FC = () => {
     vestuarioCents,
     vestuarioCount,
     totalEgresosCents: egresosCents,
+    egresosEfectivoCents,
+    egresosYapeCents,
     totalIngresosEfectivoCents: totalIngresosCents,
     gananciaNetaEfectivoCents: gananciaNetaCents,
     yapeDigitalCents,
+    yapeNetoCents,
+    garantiasRecibidasCents,
+    garantiasDevueltasCents,
+    garantiasNetoDiaCents,
+    garantiasEnCustodiaTotalCents,
+    garantiasEnCustodiaCount,
     filteredBookings: dayBookings,
     filteredVentas: dayVentas,
     filteredExpenses: dayExpenses,
@@ -382,9 +390,10 @@ Ingresos por Vestuario:
 
 Total Atenciones: ${totalAtenciones}
 Total Ingresos Cobrados (Efectivo): ${formatSolesText(totalIngresosCents)}
-YAPE (Ingresos Digitales): ${formatSolesText(yapeDigitalCents)}
-Total Egresos: ${formatSolesText(egresosCents)}
-Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}`;
+YAPE (${egresosYapeCents > 0 ? 'Saldo Neto Digital' : 'Ingresos Digitales'}): ${formatSolesText(yapeNetoCents)}${egresosYapeCents > 0 ? ` (Cobrado: ${formatSolesText(yapeDigitalCents)} | Egresos Yape: -${formatSolesText(egresosYapeCents)})` : ''}
+Total Egresos: ${formatSolesText(egresosCents)} (Efectivo: ${formatSolesText(egresosEfectivoCents)} | Yape: ${formatSolesText(egresosYapeCents)})
+Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}
+Garantías (Custodia): Neto hoy ${garantiasNetoDiaCents > 0 ? '+' : ''}${formatSolesText(garantiasNetoDiaCents)} (Entró: ${formatSolesText(garantiasRecibidasCents)} | Devuelto: ${formatSolesText(garantiasDevueltasCents)} | En custodia: ${formatSolesText(garantiasEnCustodiaTotalCents)})`;
   }, [
     formattedDateLima,
     specialistProduction,
@@ -393,8 +402,15 @@ Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}`;
     totalAtenciones,
     totalIngresosCents,
     yapeDigitalCents,
+    yapeNetoCents,
     egresosCents,
+    egresosEfectivoCents,
+    egresosYapeCents,
     gananciaNetaCents,
+    garantiasRecibidasCents,
+    garantiasDevueltasCents,
+    garantiasNetoDiaCents,
+    garantiasEnCustodiaTotalCents,
   ]);
 
   // Copiar al portapapeles
@@ -482,7 +498,11 @@ Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}`;
         isNet?: boolean;
       }> = [
         { label: 'Total Ingresos Cobrados (Efectivo)', value: formatSolesText(totalIngresosCents), highlight: true },
-        { label: 'YAPE (Ingresos Digitales)', value: formatSolesText(yapeDigitalCents), isYape: true },
+        {
+          label: egresosYapeCents > 0 ? 'YAPE (Saldo Neto Digital)' : 'YAPE (Ingresos Digitales)',
+          value: formatSolesText(yapeNetoCents),
+          isYape: true,
+        },
         { label: 'Ganancia Neta (Efectivo)', value: formatSolesText(gananciaNetaCents), isNet: true },
         { label: 'Ingresos por Spa', value: formatSolesText(spaCents) },
         { label: 'Ingresos por Barbería', value: formatSolesText(barberiaCents) },
@@ -544,12 +564,19 @@ Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}`;
 
       y += boxHeight * 3 + 12;
 
-      // Indicadores Operativos Rápidos
+      // Indicadores Operativos Rápidos + Resumen de Garantías (Custodia)
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9);
+      doc.setFontSize(8.5);
       doc.setTextColor(60, 60, 60);
       doc.text(
-        `Total de Atenciones del Día: ${totalAtenciones} servicio(s)  |  Citas Registradas: ${dayBookings.length}  |  Ventas POS: ${dayVentas.length}`,
+        `Egresos: Efectivo ${formatSolesText(egresosEfectivoCents)} | Yape ${formatSolesText(egresosYapeCents)}   ·   Citas: ${dayBookings.length} | Ventas POS: ${dayVentas.length}`,
+        14,
+        y
+      );
+      y += 5;
+      doc.setTextColor(14, 116, 144);
+      doc.text(
+        `Garantías (Custodia): Neto hoy ${garantiasNetoDiaCents > 0 ? '+' : ''}${formatSolesText(garantiasNetoDiaCents)} (Entró: ${formatSolesText(garantiasRecibidasCents)} | Devuelto: ${formatSolesText(garantiasDevueltasCents)} | Fondo vigente en custodia: ${formatSolesText(garantiasEnCustodiaTotalCents)})`,
         14,
         y
       );
@@ -1008,22 +1035,28 @@ Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}`;
             </span>
           </div>
 
-          {/* Métrica 2 (NUEVA): YAPE (Consolidado Digital Total: Servicios + Ventas + Vestuario) */}
+          {/* Métrica 2: YAPE (Consolidado Digital Total menos Egresos en Yape) */}
           <div className="bg-gradient-to-br from-[#1C1426] to-[#121212] border border-[#C8A45C]/40 hover:border-fuchsia-500/50 rounded-2xl p-4 sm:p-5 space-y-2 shadow-xl relative overflow-hidden group transition">
             <div className="absolute top-0 right-0 w-24 h-24 bg-fuchsia-500/10 rounded-full blur-2xl group-hover:bg-fuchsia-500/20 transition-all pointer-events-none" />
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-fuchsia-200 uppercase tracking-wider">
-                YAPE
+                {egresosYapeCents > 0 ? 'YAPE (Saldo Neto)' : 'YAPE'}
               </span>
               <div className="w-8 h-8 rounded-lg bg-fuchsia-950/60 text-fuchsia-300 border border-fuchsia-700/50 flex items-center justify-center">
                 <Smartphone className="w-4 h-4" />
               </div>
             </div>
-            <span className="font-serif-luxury text-2xl sm:text-3xl font-bold text-fuchsia-300 block">
-              {formatSoles(yapeDigitalCents)}
+            <span
+              className={`font-serif-luxury text-2xl sm:text-3xl font-bold block ${
+                yapeNetoCents >= 0 ? 'text-fuchsia-300' : 'text-red-400'
+              }`}
+            >
+              {formatSoles(yapeNetoCents)}
             </span>
             <span className="text-[11px] text-neutral-400 block">
-              Ingresos digitales (Servicios + Ventas + Vestuario)
+              {egresosYapeCents > 0
+                ? `Cobrado: ${formatSoles(yapeDigitalCents)} · Egresos Yape: -${formatSoles(egresosYapeCents)}`
+                : 'Ingresos digitales (Servicios + Ventas + Vestuario)'}
             </span>
           </div>
 
@@ -1112,8 +1145,8 @@ Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}`;
             <span className="font-serif-luxury text-2xl sm:text-3xl font-bold text-red-400 block">
               {formatSoles(egresosCents)}
             </span>
-            <span className="text-[11px] text-neutral-500 block">
-              {dayExpenses.length} compras / gastos de caja chica
+            <span className="text-[11px] text-neutral-400 block">
+              Efectivo: {formatSoles(egresosEfectivoCents)} · Yape: {formatSoles(egresosYapeCents)} ({dayExpenses.length} gasto(s))
             </span>
           </div>
 
@@ -1121,7 +1154,7 @@ Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}`;
           <div className="bg-[#141414] border border-neutral-800 hover:border-emerald-900/40 rounded-2xl p-4 sm:p-5 space-y-2 shadow-xl transition">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-neutral-400 uppercase tracking-wider">
-                Ganancia Neta
+                Ganancia Neta (Efectivo)
               </span>
               <div className="w-8 h-8 rounded-lg bg-emerald-950/40 text-emerald-400 border border-emerald-800/40 flex items-center justify-center">
                 <TrendingUp className="w-4 h-4" />
@@ -1135,8 +1168,37 @@ Ganancia Neta (Efectivo): ${formatSolesText(gananciaNetaCents)}`;
               {formatSoles(gananciaNetaCents)}
             </span>
             <span className="text-[11px] text-neutral-500 block">
-              Cálculo: Total Ingresos - Total Egresos
+              Cálculo: Efectivo Cobrado - Egresos en Efectivo
             </span>
+          </div>
+
+          {/* Métrica 8: Garantías (Custodia de Vestuario por fecha real de ingreso/devolución) */}
+          <div className="bg-gradient-to-br from-[#102026] to-[#121212] border border-cyan-500/40 hover:border-cyan-400/60 rounded-2xl p-4 sm:p-5 space-y-2 shadow-xl relative overflow-hidden group transition">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-cyan-500/10 rounded-full blur-2xl group-hover:bg-cyan-500/20 transition-all pointer-events-none" />
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-cyan-200 uppercase tracking-wider">
+                Garantías (Custodia)
+              </span>
+              <div className="w-8 h-8 rounded-lg bg-cyan-950/60 text-cyan-300 border border-cyan-700/50 flex items-center justify-center">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+            </div>
+            <span
+              className={`font-serif-luxury text-2xl sm:text-3xl font-bold block ${
+                garantiasNetoDiaCents >= 0 ? 'text-cyan-300' : 'text-amber-300'
+              }`}
+            >
+              {garantiasNetoDiaCents > 0 ? `+${formatSoles(garantiasNetoDiaCents)}` : formatSoles(garantiasNetoDiaCents)}
+            </span>
+            <div className="text-[11px] text-neutral-400 space-y-0.5">
+              <span className="block">
+                Entró hoy: <strong className="text-emerald-300">{formatSoles(garantiasRecibidasCents)}</strong> · Devuelto hoy:{' '}
+                <strong className="text-rose-300">{formatSoles(garantiasDevueltasCents)}</strong>
+              </span>
+              <span className="block text-cyan-200/80">
+                En custodia vigente: <strong>{formatSoles(garantiasEnCustodiaTotalCents)}</strong> ({garantiasEnCustodiaCount} prenda(s))
+              </span>
+            </div>
           </div>
 
           {/* Métrica 8: Total de Atenciones */}

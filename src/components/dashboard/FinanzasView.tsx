@@ -45,6 +45,7 @@ export const FinanzasView: React.FC = () => {
   const [concept, setConcept] = useState('');
   const [amountInput, setAmountInput] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('insumos_barberia');
+  const [paymentMethod, setPaymentMethod] = useState<'efectivo' | 'yape'>('efectivo');
   const [responsible, setResponsible] = useState('Recepción');
   const [expenseDate, setExpenseDate] = useState<string>(todayStr);
   const [isSaving, setIsSaving] = useState(false);
@@ -78,6 +79,7 @@ export const FinanzasView: React.FC = () => {
     setConcept('');
     setAmountInput('');
     setCategory('insumos_barberia');
+    setPaymentMethod('efectivo');
     setResponsible('Recepción');
     setExpenseDate(selectedDate || todayStr);
     setIsModalOpen(true);
@@ -90,6 +92,8 @@ export const FinanzasView: React.FC = () => {
     setConcept(exp.concept || exp.description || '');
     setAmountInput((exp.amount_cents / 100).toFixed(2));
     setCategory(exp.category);
+    const pm = (exp.payment_method || 'efectivo').toLowerCase();
+    setPaymentMethod(pm === 'yape' || pm === 'transferencia' ? 'yape' : 'efectivo');
     setResponsible(exp.responsible || exp.beneficiary || 'Recepción');
     setExpenseDate(getLimaDateFromTimestamp(exp.date || exp.created_at) || selectedDate);
     setIsModalOpen(true);
@@ -139,6 +143,7 @@ export const FinanzasView: React.FC = () => {
           concept: concept.trim(),
           amount_cents: amountCents,
           category,
+          payment_method: paymentMethod,
           beneficiary: responsible.trim() || 'Recepción',
           responsible: responsible.trim() || 'Recepción',
           date: expenseDate || selectedDate,
@@ -149,7 +154,7 @@ export const FinanzasView: React.FC = () => {
           concept: concept.trim(),
           amount_cents: amountCents,
           category,
-          payment_method: 'efectivo',
+          payment_method: paymentMethod,
           beneficiary: responsible.trim() || 'Recepción',
           responsible: responsible.trim() || 'Recepción',
           date: expenseDate || selectedDate,
@@ -304,15 +309,33 @@ export const FinanzasView: React.FC = () => {
                         {exp.responsible || exp.beneficiary || 'Recepción'}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        {voided ? (
-                          <span className="line-through text-neutral-500 font-medium">
-                            - {formatSoles(exp.amount_cents)}
-                          </span>
-                        ) : (
-                          <span className="font-bold text-red-400">
-                            - {formatSoles(exp.amount_cents)}
-                          </span>
-                        )}
+                        <div className="flex flex-col items-end gap-0.5">
+                          {voided ? (
+                            <span className="line-through text-neutral-500 font-medium">
+                              - {formatSoles(exp.amount_cents)}
+                            </span>
+                          ) : (
+                            <span className="font-bold text-red-400">
+                              - {formatSoles(exp.amount_cents)}
+                            </span>
+                          )}
+                          {(() => {
+                            const isYapeExp =
+                              (exp.payment_method || '').toLowerCase() === 'yape' ||
+                              (exp.payment_method || '').toLowerCase() === 'transferencia';
+                            return (
+                              <span
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wider ${
+                                  isYapeExp
+                                    ? 'bg-fuchsia-950/60 border-fuchsia-700/60 text-fuchsia-300'
+                                    : 'bg-amber-950/50 border-[#C8A45C]/40 text-[#E6C875]'
+                                }`}
+                              >
+                                {isYapeExp ? 'YAPE' : 'EFECTIVO'}
+                              </span>
+                            );
+                          })()}
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-center whitespace-nowrap">
                         {voided ? (
@@ -422,6 +445,34 @@ export const FinanzasView: React.FC = () => {
                     onChange={(e) => setExpenseDate(e.target.value)}
                     className="w-full bg-[#181818] border border-neutral-800 focus:border-[#C8A45C] text-white rounded-xl p-2.5 outline-none transition [color-scheme:dark]"
                   />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-neutral-300 font-medium block">Método de Pago del Egreso *</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('efectivo')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                      paymentMethod === 'efectivo'
+                        ? 'bg-[#C8A45C]/20 border-[#C8A45C] text-[#E6C875]'
+                        : 'bg-[#181818] border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                    }`}
+                  >
+                    💵 Efectivo (Caja)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('yape')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                      paymentMethod === 'yape'
+                        ? 'bg-fuchsia-950/60 border-fuchsia-500 text-fuchsia-200'
+                        : 'bg-[#181818] border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                    }`}
+                  >
+                    📱 Yape / Digital
+                  </button>
                 </div>
               </div>
 

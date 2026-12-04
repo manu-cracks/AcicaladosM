@@ -55,11 +55,14 @@ export interface FinancialMetrics {
 
   // Egresos Operativos y Balance Neto
   totalEgresosCents: number;           // Tarjeta "TOTAL EGRESOS OPERATIVOS"
+  egresosEfectivoCents: number;        // Egresos pagados en Efectivo
+  egresosYapeCents: number;            // Egresos pagados por Yape / Transferencia
   egresosCount: number;
   balanceNetoCents: number;            // Tarjeta "GANANCIA NETA" / "BALANCE NETO"
 
   // Desglose Efectivo vs Digital (Yape / Transferencia / Porción digital de Mixtos)
-  yapeDigitalCents: number;            // Tarjeta "YAPE" (Servicios + Ventas + Vestuario)
+  yapeDigitalCents: number;            // Ingresos brutos en YAPE (Servicios + Ventas + Vestuario)
+  yapeNetoCents: number;               // yapeDigitalCents - egresosYapeCents
   yapeServiciosCents: number;          // Porción digital de Reservas (Spa + Barbería)
   yapeVentasCents: number;             // Porción digital de Ventas de Mostrador
   yapeVestuarioCents: number;          // Porción digital de Vestuario (solo alquileres, sin garantías)
@@ -67,7 +70,14 @@ export interface FinancialMetrics {
   efectivoVentasCents: number;         // Efectivo real de Ventas de Mostrador
   efectivoVestuarioCents: number;      // Efectivo real de Vestuario (alquileres + retenciones confirmadas)
   totalIngresosEfectivoCents: number;  // Exclusivamente Efectivo (Servicios + Ventas + Vestuario)
-  gananciaNetaEfectivoCents: number;   // totalIngresosEfectivoCents - totalEgresosCents
+  gananciaNetaEfectivoCents: number;   // totalIngresosEfectivoCents - egresosEfectivoCents
+
+  // Control de Garantías (Custodia de Vestuario — aislado de ingresos y utilidad neta)
+  garantiasRecibidasCents: number;     // Garantías recibidas en la fecha consultada (al entregar prenda)
+  garantiasDevueltasCents: number;     // Garantías devueltas en la fecha consultada (al finalizar/devolver prenda)
+  garantiasNetoDiaCents: number;       // garantiasRecibidasCents - garantiasDevueltasCents
+  garantiasEnCustodiaTotalCents: number; // Fondo acumulado vigente de todas las prendas actualmente 'entregado'
+  garantiasEnCustodiaCount: number;    // Cantidad de prendas en 'entregado' con garantía vigente
 
   // Citas y Auditoría
   citasCount: number;                  // Total citas activas en el periodo
@@ -671,11 +681,59 @@ export function calculateFinancialMetrics(params: {
   let vestuarioCount = 0;
   let efectivoVestuarioCents = 0;
   let yapeVestuarioCents = 0;
+  let garantiasRecibidasCents = 0;
+  let garantiasDevueltasCents = 0;
+  let garantiasEnCustodiaTotalCents = 0;
+  let garantiasEnCustodiaCount = 0;
   const filteredDressRentals: DressRental[] = [];
 
   if (!employeeId) {
     dressRentals.forEach((r) => {
       if (r.status === 'anulado') return;
+
+      // Control de Garantías (Custodia independiente por fecha real de ingreso/devolución)
+      const gCents = Math.max(0, r.guarantee_cents || 0);
+      if (r.status === 'entregado' && gCents > 0) {
+        garantiasEnCustodiaTotalCents += gCents;
+        garantiasEnCustodiaCount += 1;
+      }
+
+      if ((r.status === 'entregado' || r.status === 'finalizado') && gCents > 0) {
+        const guaranteeInTimestamp =
+          r.fecha_entrega || r.delivery_date || (r.is_immediate_delivery ? r.created_at : '');
+        if (guaranteeInTimestamp) {
+          const guaranteeInDate = getLimaDateFromTimestamp(guaranteeInTimestamp);
+          const isGuaranteeInRange = isExact && exactDate
+            ? guaranteeInDate === exactDate
+            : Boolean(startDate && endDate && guaranteeInDate >= startDate && guaranteeInDate <= endDate);
+          if (isGuaranteeInRange) {
+            garantiasRecibidasCents += gCents;
+          }
+        }
+      }
+
+      if (r.status === 'finalizado' && gCents > 0) {
+        const returnedCents =
+          r.guarantee_returned_cents != null
+            ? Math.max(0, r.guarantee_returned_cents)
+            : r.garantia_devuelta != null
+              ? Math.max(0, Math.round(Number(r.garantia_devuelta) * 100))
+              : Math.max(0, gCents - (r.penalty_cents || 0));
+
+        if (returnedCents > 0) {
+          const returnTimestamp =
+            r.fecha_devolucion || r.actual_return_date || r.updated_at || '';
+          if (returnTimestamp) {
+            const returnDate = getLimaDateFromTimestamp(returnTimestamp);
+            const isReturnInRange = isExact && exactDate
+              ? returnDate === exactDate
+              : Boolean(startDate && endDate && returnDate >= startDate && returnDate <= endDate);
+            if (isReturnInRange) {
+              garantiasDevueltasCents += returnedCents;
+            }
+          }
+        }
+      }
 
       // a) Separación temporal de ingresos: Adelanto (día de reserva) vs. Saldo (día de entrega/recojo)
       // 1. Ingreso de Adelanto: Se computa en la fecha en que se creó la reserva
@@ -777,13 +835,26 @@ export function calculateFinancialMetrics(params: {
     return eDate >= startDate && eDate <= endDate;
   });
 
-  const totalEgresosCents = employeeId
-    ? 0
-    : filteredExpenses.reduce((acc, e) => acc + (e.amount_cents || 0), 0);
+  let egresosEfectivoCents = 0;
+  let egresosYapeCents = 0;
+  if (!employeeId) {
+    filteredExpenses.forEach((e) => {
+      const amt = e.amount_cents || 0;
+      const pm = (e.payment_method || 'efectivo').toLowerCase();
+      if (pm === 'yape' || pm === 'transferencia') {
+        egresosYapeCents += amt;
+      } else {
+        egresosEfectivoCents += amt;
+      }
+    });
+  }
+  const totalEgresosCents = egresosEfectivoCents + egresosYapeCents;
 
-  // 7. Balance Neto de Caja / Ganancia Neta
+  // 7. Balance Neto de Caja / Ganancia Neta (cada egreso descuenta de su medio de pago real)
   const balanceNetoCents = totalIngresosCents - totalEgresosCents;
-  const gananciaNetaEfectivoCents = totalIngresosEfectivoCents - totalEgresosCents;
+  const gananciaNetaEfectivoCents = totalIngresosEfectivoCents - egresosEfectivoCents;
+  const yapeNetoCents = yapeDigitalCents - egresosYapeCents;
+  const garantiasNetoDiaCents = garantiasRecibidasCents - garantiasDevueltasCents;
 
   // 8. Saldos por Cobrar
   const saldosPorCobrarCents = validBookings.reduce((acc, b) => {
@@ -808,9 +879,12 @@ export function calculateFinancialMetrics(params: {
     vestuarioCents,
     vestuarioCount,
     totalEgresosCents,
+    egresosEfectivoCents,
+    egresosYapeCents,
     egresosCount: filteredExpenses.length,
     balanceNetoCents,
     yapeDigitalCents,
+    yapeNetoCents,
     yapeServiciosCents,
     yapeVentasCents,
     yapeVestuarioCents,
@@ -819,6 +893,11 @@ export function calculateFinancialMetrics(params: {
     efectivoVestuarioCents,
     totalIngresosEfectivoCents,
     gananciaNetaEfectivoCents,
+    garantiasRecibidasCents,
+    garantiasDevueltasCents,
+    garantiasNetoDiaCents,
+    garantiasEnCustodiaTotalCents,
+    garantiasEnCustodiaCount,
     citasCount: validBookings.length,
     citasConfirmadasCount: confirmedBookings.length,
     saldosPorCobrarCents,
