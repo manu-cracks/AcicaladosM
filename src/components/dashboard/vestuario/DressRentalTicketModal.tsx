@@ -860,6 +860,14 @@ export const DressRentalTicketModal: React.FC<DressRentalTicketModalProps> = ({
                   )}
                 </div>
               )}
+
+              {/* AVISO PERMANENTE EN LOS 3 ESTADOS (RESERVADO, ENTREGADO, FINALIZADO) */}
+              {!isAnulado && (
+                <div className="mt-2 py-1.5 px-2 border-y-2 border-black text-center text-black font-black text-[11px] leading-tight uppercase tracking-wide">
+                  <div>NO SE ACEPTAN CAMBIOS NI DEVOLUCIONES</div>
+                  <div>UNA VEZ REGISTRADA LA RESERVA</div>
+                </div>
+              )}
             </div>
 
             {/* Separador - */}
