@@ -1,16 +1,19 @@
 import { sanitizeDni, isValidDni } from './validators';
+import { getCachedDni, saveDniToCache } from './dniCache';
 
 export interface ConsultaDniResponse {
   success: boolean;
   dni?: string;
   nombres?: string;
   apellidos?: string;
+  cached?: boolean;
   message?: string;
 }
 
 /**
- * Consulta de datos de DNI mediante el endpoint proxy seguro (/api/consulta-dni).
- * Evita exponer el token de APIS PERU en el cliente y resuelve problemas de CORS.
+ * Consulta de datos de DNI mediante el endpoint proxy seguro (/api/consulta-dni),
+ * respaldado por caché de 2 niveles (localStorage + tabla `public.dni_cache` en Supabase)
+ * para evitar consultas duplicadas a APIS PERU.
  */
 export async function consultarDniApi(dni: string): Promise<ConsultaDniResponse> {
   const cleanDni = sanitizeDni(dni);
@@ -22,6 +25,19 @@ export async function consultarDniApi(dni: string): Promise<ConsultaDniResponse>
     };
   }
 
+  // 1. Revisar caché (localStorage -> Supabase dni_cache)
+  const cached = await getCachedDni(cleanDni);
+  if (cached) {
+    return {
+      success: true,
+      dni: cached.dni,
+      nombres: cached.nombres,
+      apellidos: cached.apellidos,
+      cached: true,
+    };
+  }
+
+  // 2. Consultar APIS PERU solo si no existía en caché
   try {
     const response = await fetch(`/api/consulta-dni?dni=${encodeURIComponent(cleanDni)}`, {
       method: 'GET',
@@ -42,11 +58,19 @@ export async function consultarDniApi(dni: string): Promise<ConsultaDniResponse>
       };
     }
 
-    return {
-      success: true,
+    const result = {
       dni: data.dni || cleanDni,
       nombres: (data.nombres || '').trim(),
       apellidos: (data.apellidos || '').trim(),
+    };
+
+    // 3. Guardar en caché local + remota para futuras búsquedas en cualquier módulo/equipo
+    void saveDniToCache(result, 'apisperu_vestuario', true);
+
+    return {
+      success: true,
+      ...result,
+      cached: false,
     };
   } catch (error: any) {
     console.error('Error en consultarDniApi:', error);

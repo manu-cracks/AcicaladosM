@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { readCatalogCache, writeCatalogCache } from '../lib/catalogCache';
 import {
   UserRole,
   Service,
@@ -423,12 +424,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveView('/dashboard/vestuario');
     }
   }, [activeViewState, currentRole, currentUserOverride, isAuthLoading, setActiveView]);
+  const initialCatalog = useMemo(() => readCatalogCache(), []);
   const [isDataLoading, setIsDataLoading] = useState<boolean>(true);
-  const [services, setServices] = useState<Service[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [wardrobe, setWardrobe] = useState<WardrobeItem[]>([]);
+  const [services, setServices] = useState<Service[]>(() => initialCatalog?.services || []);
+  const [products, setProducts] = useState<Product[]>(() => initialCatalog?.products || []);
+  const [wardrobe, setWardrobe] = useState<WardrobeItem[]>(() => initialCatalog?.wardrobe || []);
   const [dressRentals, setDressRentals] = useState<DressRental[]>([]);
-  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>(() => initialCatalog?.employees || []);
+  const empMapRef = useRef<Map<string, string>>(
+    new Map((initialCatalog?.employees || []).map((e) => [e.id, e.full_name]))
+  );
+  const pendingRealtimeTablesRef = useRef<Set<string>>(new Set());
+  const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [employeeBlocks, setEmployeeBlocks] = useState<EmployeeBlock[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [paymentLogs, setPaymentLogs] = useState<PaymentLog[]>([]);
@@ -462,115 +469,251 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [realtimeConnected, setRealtimeConnected] = useState<boolean>(true);
   const [lastSyncTimestamp, setLastSyncTimestamp] = useState<Date>(new Date());
 
-  // --- CARGA INICIAL DESDE SUPABASE ---
-  const fetchAllFromSupabase = useCallback(async () => {
+  // --- CARGA INICIAL Y SELECTIVA EN PARALELO DESDE SUPABASE ---
+  const fetchAllFromSupabase = useCallback(async (onlyTables?: Set<string>) => {
+    const shouldFetch = (table: string) => !onlyTables || onlyTables.has(table);
     try {
-      // 1. Servicios (ordenamiento determinista por sort_order y created_at para estabilidad absoluta)
-      const { data: dbServices } = await supabase
-        .from('services')
-        .select('*')
-        .order('sort_order', { ascending: true })
-        .order('created_at', { ascending: true });
-      if (dbServices) {
-        setServices(
-          dbServices.map((s: any) => ({
-            id: s.id,
-            name: s.name,
-            slug: s.slug,
-            category: s.type as 'barberia' | 'spa',
-            price_cents: s.price_cents,
-            duration_minutes: s.duration_minutes,
-            capacity: s.capacity,
-            active: s.is_active !== undefined ? Boolean(s.is_active) : true,
-            is_public: s.is_public !== undefined ? Boolean(s.is_public) : true,
-            image_url: s.images && s.images.length > 0 ? s.images[0] : 'https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=600&q=80',
-            description: s.description || '',
-            sort_order: s.sort_order ?? 0,
-          }))
-        );
+      // Resolver sesión y rol efectivo una sola vez al inicio
+      const { data: sessionData } = await supabase.auth.getSession();
+      const currentAuthUser = sessionData?.session?.user;
+
+      const cachedRole = getCachedRole();
+      let effectiveRole: string = currentRole || cachedRole;
+
+      if (currentAuthUser) {
+        const { data: userProfile } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', currentAuthUser.id)
+          .maybeSingle();
+        effectiveRole = userProfile?.role || 'cliente';
       }
 
-      // 2. Productos (Carga únicamente productos activos en el catálogo)
-      const { data: dbProducts } = await supabase
-        .from('products')
-        .select('*')
-        .eq('is_active', true)
-        .order('sort_order');
-      if (dbProducts) {
-        setProducts(
-          dbProducts.map((p: any) => ({
-            id: p.id,
-            name: p.name,
-            slug: p.slug,
-            category: (p.category || 'ceras_pomadas') as any,
-            price_cents: p.price_cents,
-            stock: p.stock ?? 0,
-            min_stock: p.min_stock ?? 5,
-            in_shopping_list: p.in_shopping_list ?? false,
-            barcode: p.barcode || undefined,
-            unit_measure: p.unit_measure || 'unidad',
-            use_type: (p.use_type as ProductUseType) || 'venta',
-            image_url: p.images && p.images.length > 0 ? p.images[0] : 'https://images.unsplash.com/photo-1585232351009-aa87416fca90?auto=format&fit=crop&w=600&q=80',
-            description: p.description || '',
-            active: p.is_active !== undefined ? p.is_active : true,
-          }))
-        );
-      }
+      const isAdminOrReception = effectiveRole === 'admin' || effectiveRole === 'recepcionista';
+      const isVestuarioAdmin = effectiveRole === 'VESTUARIO_ADMIN';
+      const isEmployee = effectiveRole === 'empleado';
 
-      // 3. Vestuario (Arquitectura de Doble Identificador: SKU único para reservas + letra para catálogo)
-      // Carga paginada para superar el límite por defecto de 1,000 filas de Supabase/PostgREST
-      const WARDROBE_PAGE_SIZE = 1000;
-      const dbWardrobe: any[] = [];
-      let wardrobeFrom = 0;
-      let wardrobeFetchOk = true;
-      while (true) {
-        const { data: wardrobeChunk, error: wardrobeErr } = await supabase
-          .from('wardrobe_items')
-          .select('*')
-          .order('code', { ascending: true })
-          .order('id', { ascending: true })
-          .range(wardrobeFrom, wardrobeFrom + WARDROBE_PAGE_SIZE - 1);
-        if (wardrobeErr) {
-          wardrobeFetchOk = false;
-          break;
+      // Helpers de carga paginada para superar límite de 1,000 filas de PostgREST
+      const fetchWardrobeAll = async () => {
+        const WARDROBE_PAGE_SIZE = 1000;
+        const rows: any[] = [];
+        let from = 0;
+        while (true) {
+          const { data: chunk, error } = await supabase
+            .from('wardrobe_items')
+            .select('*')
+            .order('code', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, from + WARDROBE_PAGE_SIZE - 1);
+          if (error) return null;
+          if (!chunk || chunk.length === 0) break;
+          rows.push(...chunk);
+          if (chunk.length < WARDROBE_PAGE_SIZE) break;
+          from += WARDROBE_PAGE_SIZE;
         }
-        if (!wardrobeChunk || wardrobeChunk.length === 0) break;
-        dbWardrobe.push(...wardrobeChunk);
-        if (wardrobeChunk.length < WARDROBE_PAGE_SIZE) break;
-        wardrobeFrom += WARDROBE_PAGE_SIZE;
+        return rows;
+      };
+
+      const fetchPaymentsAll = async () => {
+        const PAYMENTS_PAGE_SIZE = 1000;
+        const rows: any[] = [];
+        let from = 0;
+        while (true) {
+          const { data: chunk, error } = await supabase
+            .from('payment_logs')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, from + PAYMENTS_PAGE_SIZE - 1);
+          if (error) return null;
+          if (!chunk || chunk.length === 0) break;
+          rows.push(...chunk);
+          if (chunk.length < PAYMENTS_PAGE_SIZE) break;
+          from += PAYMENTS_PAGE_SIZE;
+        }
+        return rows;
+      };
+
+      // Construir query de reservas según rol
+      const buildBookingsPromise = () => {
+        if (!shouldFetch('bookings') && !shouldFetch('booking_services')) return Promise.resolve(null);
+        if (isVestuarioAdmin) return Promise.resolve(null);
+        if (!currentAuthUser && !isAdminOrReception) return Promise.resolve(null);
+
+        let bookingsQuery = supabase
+          .from('bookings')
+          .select('*, booking_services(*)')
+          .order('created_at', { ascending: false });
+
+        if (currentAuthUser && effectiveRole === 'cliente') {
+          if (currentAuthUser.email) {
+            bookingsQuery = bookingsQuery.or(`user_id.eq.${currentAuthUser.id},client_email.eq.${currentAuthUser.email}`);
+          } else {
+            bookingsQuery = bookingsQuery.eq('user_id', currentAuthUser.id);
+          }
+        }
+        return bookingsQuery;
+      };
+
+      // Construir query de ventas de mostrador según rol
+      const buildVentasPromise = () => {
+        if (!isAdminOrReception || !shouldFetch('ventas_mostrador')) return Promise.resolve(null);
+        let ventasQuery = supabase
+          .from('ventas_mostrador')
+          .select('*')
+          .order('fecha', { ascending: false });
+
+        if (effectiveRole === 'recepcionista') {
+          const todayStr = getTodayDateString();
+          const startOfDay = `${todayStr}T00:00:00-05:00`;
+          const endOfDay = `${todayStr}T23:59:59.999-05:00`;
+          ventasQuery = ventasQuery.gte('fecha', startOfDay).lte('fecha', endOfDay);
+        }
+        return ventasQuery;
+      };
+
+      // Lanzar TODAS las consultas independientes en paralelo
+      const [
+        servicesRes,
+        productsRes,
+        wardrobeRes,
+        rentalsRes,
+        employeesRes,
+        blocksRes,
+        configRes,
+        bookingsRes,
+        paymentsRes,
+        ventasRes,
+        expensesRes,
+        attSettingsRes,
+        attendancesRes,
+        yapeosRes,
+      ] = await Promise.allSettled([
+        !isVestuarioAdmin && shouldFetch('services')
+          ? supabase
+              .from('services')
+              .select('*')
+              .order('sort_order', { ascending: true })
+              .order('created_at', { ascending: true })
+          : Promise.resolve(null),
+        !isVestuarioAdmin && shouldFetch('products')
+          ? supabase.from('products').select('*').eq('is_active', true).order('sort_order')
+          : Promise.resolve(null),
+        shouldFetch('wardrobe_items') ? fetchWardrobeAll() : Promise.resolve(null),
+        (isAdminOrReception || isVestuarioAdmin) && shouldFetch('dress_rentals')
+          ? (supabase as any).from('dress_rentals').select('*').order('created_at', { ascending: false })
+          : Promise.resolve(null),
+        shouldFetch('employees') || shouldFetch('employee_skills')
+          ? supabase.from('employees').select('*, employee_skills(service_id)').order('rotation_order')
+          : Promise.resolve(null),
+        (isAdminOrReception || isEmployee) && shouldFetch('employee_blocks')
+          ? supabase.from('employee_blocks').select('*').order('block_date', { ascending: false })
+          : Promise.resolve(null),
+        !onlyTables
+          ? supabase.from('business_config').select('*').limit(1).single()
+          : Promise.resolve(null),
+        buildBookingsPromise(),
+        isAdminOrReception && shouldFetch('payment_logs') ? fetchPaymentsAll() : Promise.resolve(null),
+        buildVentasPromise(),
+        isAdminOrReception && shouldFetch('expenses')
+          ? supabase.from('expenses').select('*').order('expense_date', { ascending: false })
+          : Promise.resolve(null),
+        (isAdminOrReception || isEmployee) && shouldFetch('attendance_settings')
+          ? supabase.from('attendance_settings').select('*').limit(1).maybeSingle()
+          : Promise.resolve(null),
+        (isAdminOrReception || isEmployee) && shouldFetch('employee_attendances')
+          ? supabase.from('employee_attendances').select('*').order('date', { ascending: false })
+          : Promise.resolve(null),
+        isAdminOrReception && !onlyTables
+          ? supabase.from('yapeos').select('*').order('fecha_hora', { ascending: false }).limit(500)
+          : Promise.resolve(null),
+      ]);
+
+      const unwrap = <T,>(res: PromiseSettledResult<T>): T | null =>
+        res.status === 'fulfilled' ? res.value : null;
+
+      const catalogUpdates: {
+        services?: Service[];
+        products?: Product[];
+        employees?: Employee[];
+        wardrobe?: WardrobeItem[];
+      } = {};
+
+      // 1. Servicios
+      const dbServices = (unwrap(servicesRes) as any)?.data;
+      if (dbServices) {
+        const mappedServices: Service[] = dbServices.map((s: any) => ({
+          id: s.id,
+          name: s.name,
+          slug: s.slug,
+          category: s.type as 'barberia' | 'spa',
+          price_cents: s.price_cents,
+          duration_minutes: s.duration_minutes,
+          capacity: s.capacity,
+          active: s.is_active !== undefined ? Boolean(s.is_active) : true,
+          is_public: s.is_public !== undefined ? Boolean(s.is_public) : true,
+          image_url: s.images && s.images.length > 0 ? s.images[0] : 'https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=600&q=80',
+          description: s.description || '',
+          sort_order: s.sort_order ?? 0,
+        }));
+        setServices(mappedServices);
+        catalogUpdates.services = mappedServices;
       }
-      if (wardrobeFetchOk) {
-        setWardrobe(
-          dbWardrobe.map((w: any) => {
-            const uniqueSku = (w.code || w.codigo_unico || w.codigo_prenda || 'A-100').toUpperCase().trim();
-            const letter = uniqueSku.split('-')[0].toUpperCase() || 'A';
-            return {
-              id: w.id,
-              code: uniqueSku,
-              identificador: uniqueSku,
-              codigo_unico: uniqueSku,
-              letter_code: letter,
-              name: w.name,
-              category: w.category || 'Bodas y Matrimonio',
-              rental_price_cents: w.price_cents,
-              deposit_cents: w.deposit_cents || 0,
-              status: (w.availability_status || 'disponible') as WardrobeStatus,
-              active: w.is_active !== undefined ? w.is_active : true,
-              size: w.talla || w.size || 'M',
-              talla: w.talla || w.size || 'M',
-              color: w.color || 'Variado',
-              image_url: w.images && w.images.length > 0 ? w.images[0] : (w.imagen_url || 'https://images.unsplash.com/photo-1594938298603-c8148c4dae35?auto=format&fit=crop&w=600&q=80'),
-              description: w.description || '',
-            };
-          })
-        );
+
+      // 2. Productos
+      const dbProducts = (unwrap(productsRes) as any)?.data;
+      if (dbProducts) {
+        const mappedProducts: Product[] = dbProducts.map((p: any) => ({
+          id: p.id,
+          name: p.name,
+          slug: p.slug,
+          category: (p.category || 'ceras_pomadas') as any,
+          price_cents: p.price_cents,
+          stock: p.stock ?? 0,
+          min_stock: p.min_stock ?? 5,
+          in_shopping_list: p.in_shopping_list ?? false,
+          barcode: p.barcode || undefined,
+          unit_measure: p.unit_measure || 'unidad',
+          use_type: (p.use_type as ProductUseType) || 'venta',
+          image_url: p.images && p.images.length > 0 ? p.images[0] : 'https://images.unsplash.com/photo-1585232351009-aa87416fca90?auto=format&fit=crop&w=600&q=80',
+          description: p.description || '',
+          active: p.is_active !== undefined ? p.is_active : true,
+        }));
+        setProducts(mappedProducts);
+        catalogUpdates.products = mappedProducts;
+      }
+
+      // 3. Vestuario
+      const dbWardrobe = unwrap(wardrobeRes) as any[] | null;
+      if (dbWardrobe) {
+        const mappedWardrobe: WardrobeItem[] = dbWardrobe.map((w: any) => {
+          const uniqueSku = (w.code || w.codigo_unico || w.codigo_prenda || 'A-100').toUpperCase().trim();
+          const letter = uniqueSku.split('-')[0].toUpperCase() || 'A';
+          return {
+            id: w.id,
+            code: uniqueSku,
+            identificador: uniqueSku,
+            codigo_unico: uniqueSku,
+            letter_code: letter,
+            name: w.name,
+            category: w.category || 'Bodas y Matrimonio',
+            rental_price_cents: w.price_cents,
+            deposit_cents: w.deposit_cents || 0,
+            status: (w.availability_status || 'disponible') as WardrobeStatus,
+            active: w.is_active !== undefined ? w.is_active : true,
+            size: w.talla || w.size || 'M',
+            talla: w.talla || w.size || 'M',
+            color: w.color || 'Variado',
+            image_url: w.images && w.images.length > 0 ? w.images[0] : (w.imagen_url || 'https://images.unsplash.com/photo-1594938298603-c8148c4dae35?auto=format&fit=crop&w=600&q=80'),
+            description: w.description || '',
+          };
+        });
+        setWardrobe(mappedWardrobe);
+        catalogUpdates.wardrobe = mappedWardrobe;
       }
 
       // 3.1 Alquileres y Reservas de Vestuario (dress_rentals)
-      const { data: dbRentals } = await (supabase as any)
-        .from('dress_rentals')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const dbRentals = (unwrap(rentalsRes) as any)?.data;
       if (dbRentals) {
         setDressRentals(
           dbRentals.map((r: any) => ({
@@ -624,45 +767,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       }
 
-      // 4. Empleados y Habilidades
-      const { data: dbEmployees } = await supabase
-        .from('employees')
-        .select('*, employee_skills(service_id)')
-        .order('rotation_order');
-      
-      const empMap = new Map<string, string>();
+      // 4. Empleados y Habilidades (actualizar empMap antes de mapear bookings/blocks/attendance)
+      const empMap = new Map<string, string>(empMapRef.current);
+      const dbEmployees = (unwrap(employeesRes) as any)?.data;
       if (dbEmployees) {
+        empMap.clear();
         dbEmployees.forEach((e: any) => {
           empMap.set(e.id, `${e.first_name || ''} ${e.last_name || ''}`.trim() || e.first_name || 'Colaborador');
         });
-        setEmployees(
-          dbEmployees.map((e: any) => ({
-            id: e.id,
-            first_name: e.first_name || '',
-            last_name: e.last_name || '',
-            full_name: `${e.first_name || ''} ${e.last_name || ''}`.trim() || e.first_name || 'Colaborador',
-            type: e.type,
-            skills: e.employee_skills ? e.employee_skills.map((sk: any) => sk.service_id) : [],
-            active: e.is_active,
-            avatar: e.foto_url || e.avatar_url || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80',
-            avatar_url: e.foto_url || e.avatar_url,
-            foto_url: e.foto_url || e.avatar_url,
-            phone: sanitizePhone(e.phone) || OFFICIAL_YAPE_PHONE_CLEAN,
-            email: e.email || '',
-            dni: sanitizeDni(e.dni) || '',
-            handles_reception: e.handles_reception || false,
-            qr_code_uuid: e.id,
-            qr_code: e.qr_code || `ACICALADOS-EMP-${e.id}-${e.dni || 'PASS'}`,
-            rotation_order: e.rotation_order,
-          }))
-        );
+        empMapRef.current = empMap;
+        const mappedEmployees: Employee[] = dbEmployees.map((e: any) => ({
+          id: e.id,
+          first_name: e.first_name || '',
+          last_name: e.last_name || '',
+          full_name: `${e.first_name || ''} ${e.last_name || ''}`.trim() || e.first_name || 'Colaborador',
+          type: e.type,
+          skills: e.employee_skills ? e.employee_skills.map((sk: any) => sk.service_id) : [],
+          active: e.is_active,
+          avatar: e.foto_url || e.avatar_url || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80',
+          avatar_url: e.foto_url || e.avatar_url,
+          foto_url: e.foto_url || e.avatar_url,
+          phone: sanitizePhone(e.phone) || OFFICIAL_YAPE_PHONE_CLEAN,
+          email: e.email || '',
+          dni: sanitizeDni(e.dni) || '',
+          handles_reception: e.handles_reception || false,
+          qr_code_uuid: e.id,
+          qr_code: e.qr_code || `ACICALADOS-EMP-${e.id}-${e.dni || 'PASS'}`,
+          rotation_order: e.rotation_order,
+        }));
+        setEmployees(mappedEmployees);
+        catalogUpdates.employees = mappedEmployees;
+      }
+
+      if (Object.keys(catalogUpdates).length > 0) {
+        writeCatalogCache(catalogUpdates);
       }
 
       // 4.1 Bloqueos y permisos de colaboradores
-      const { data: dbBlocks } = await supabase
-        .from('employee_blocks')
-        .select('*')
-        .order('block_date', { ascending: false });
+      const dbBlocks = (unwrap(blocksRes) as any)?.data;
       if (dbBlocks) {
         setEmployeeBlocks(
           dbBlocks.map((b: any) => ({
@@ -686,7 +828,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       // 5. Configuración de Negocio
-      const { data: dbConfig } = await supabase.from('business_config').select('*').limit(1).single();
+      const dbConfig = (unwrap(configRes) as any)?.data;
       if (dbConfig) {
         setPaymentSettings((prev) => ({
           ...prev,
@@ -698,46 +840,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       // 6. Reservas
-      let bookingsQuery = supabase
-        .from('bookings')
-        .select('*, booking_services(*)')
-        .order('created_at', { ascending: false });
-
-      const { data: sessionData } = await supabase.auth.getSession();
-      const currentAuthUser = sessionData?.session?.user;
-
-      const cachedRole = getCachedRole();
-      let effectiveRole: string = currentRole || cachedRole;
-
-      if (currentAuthUser) {
-        const { data: userProfile } = await supabase
-          .from('profiles')
-          .select('role')
-          .eq('id', currentAuthUser.id)
-          .maybeSingle();
-        const role = userProfile?.role || 'cliente';
-        effectiveRole = role;
-        if (role === 'VESTUARIO_ADMIN') {
-          // VESTUARIO_ADMIN no tiene acceso a reservas generales de barbería/spa
-          bookingsQuery = bookingsQuery.eq('user_id', '00000000-0000-0000-0000-000000000000');
-        } else if (role === 'cliente') {
-          if (currentAuthUser.email) {
-            bookingsQuery = bookingsQuery.or(`user_id.eq.${currentAuthUser.id},client_email.eq.${currentAuthUser.email}`);
-          } else {
-            bookingsQuery = bookingsQuery.eq('user_id', currentAuthUser.id);
-          }
-        }
-      } else {
-        if (effectiveRole !== 'admin' && effectiveRole !== 'recepcionista') {
-          // Usuario no autenticado que no es personal: no exponer reservas ajenas
-          bookingsQuery = bookingsQuery.eq('user_id', '00000000-0000-0000-0000-000000000000');
-        }
-      }
-
-      const { data: dbBookings, error: bookingsError } = await bookingsQuery;
-      if (!bookingsError && dbBookings) {
+      const bookingsPayload = unwrap(bookingsRes) as any;
+      if (bookingsPayload && !bookingsPayload.error && bookingsPayload.data) {
         setBookings(
-          dbBookings.map((b: any) => ({
+          bookingsPayload.data.map((b: any) => ({
             id: b.id,
             code: b.booking_code,
             client_name: `${b.client_first_name} ${b.client_last_name}`.trim(),
@@ -756,7 +862,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               const srvDuration = bs.duration_minutes || 30;
               const calcEnd = minutesToTime(timeToMinutes(srvStart) + srvDuration);
               const rawEnd = (bs.hora_fin || bs.end_time)?.substring(0, 5) || calcEnd;
-              // Si el fin guardado excede la duración del servicio (arrastró fin global de la reserva), usar duración real
               const effectiveEnd = (timeToMinutes(rawEnd) - timeToMinutes(srvStart) > srvDuration + 5) ? calcEnd : rawEnd;
               return {
                 id: bs.id,
@@ -801,28 +906,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       }
 
-      // 7. Pagos (carga paginada para superar el límite por defecto de 1,000 filas de Supabase/PostgREST)
-      const PAYMENTS_PAGE_SIZE = 1000;
-      const dbPayments: any[] = [];
-      let paymentsFrom = 0;
-      let paymentsFetchOk = true;
-      while (true) {
-        const { data: paymentChunk, error: paymentErr } = await supabase
-          .from('payment_logs')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .order('id', { ascending: true })
-          .range(paymentsFrom, paymentsFrom + PAYMENTS_PAGE_SIZE - 1);
-        if (paymentErr) {
-          paymentsFetchOk = false;
-          break;
-        }
-        if (!paymentChunk || paymentChunk.length === 0) break;
-        dbPayments.push(...paymentChunk);
-        if (paymentChunk.length < PAYMENTS_PAGE_SIZE) break;
-        paymentsFrom += PAYMENTS_PAGE_SIZE;
-      }
-      if (paymentsFetchOk) {
+      // 7. Pagos
+      const dbPayments = unwrap(paymentsRes) as any[] | null;
+      if (dbPayments) {
         setPaymentLogs(
           dbPayments.map((p: any) => ({
             id: p.id,
@@ -841,219 +927,186 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       }
 
-      // 8. Ventas de Mostrador (Exclusivo para admin y recepcionista; denegado para VESTUARIO_ADMIN y clientes)
-      if (effectiveRole === 'admin' || effectiveRole === 'recepcionista') {
-        let ventasQuery = supabase
-          .from('ventas_mostrador')
-          .select('*')
-          .order('fecha', { ascending: false });
-
-        // Restricción para Recepcionista: Solo consultar ventas del día de Hoy (00:00:00 a 23:59:59 America/Lima)
-        if (effectiveRole === 'recepcionista') {
-          const todayStr = getTodayDateString();
-          const startOfDay = `${todayStr}T00:00:00-05:00`;
-          const endOfDay = `${todayStr}T23:59:59.999-05:00`;
-          ventasQuery = ventasQuery.gte('fecha', startOfDay).lte('fecha', endOfDay);
-        }
-
-        const { data: dbVentas, error: dbVentasErr } = await ventasQuery;
-        if (!dbVentasErr && dbVentas) {
-          setVentasMostrador(
-            dbVentas.map((v: any) => {
-              const isMixto = v.metodo_pago?.toLowerCase() === 'mixto';
-              const mEfectivo = v.monto_efectivo != null ? Number(v.monto_efectivo) : undefined;
-              const mYape = v.monto_yape != null ? Number(v.monto_yape) : undefined;
-              const mTransf = v.monto_transferencia != null ? Number(v.monto_transferencia) : undefined;
-              return {
-                id: v.id,
-                ticket_number: v.ticket_number || `TK-${v.id.substring(0, 5).toUpperCase()}`,
-                client_name: v.cliente_nombre,
-                product_name: v.producto_nombre,
-                quantity: v.cantidad,
-                unit_price_cents: Math.round(Number(v.precio_unitario) * 100),
-                total_price_cents: Math.round(Number(v.total) * 100),
-                subtotal: v.subtotal != null ? Number(v.subtotal) : undefined,
-                subtotal_cents: v.subtotal != null ? Math.round(Number(v.subtotal) * 100) : undefined,
-                monto_descuento: v.monto_descuento != null ? Number(v.monto_descuento) : 0,
-                discount_cents: v.monto_descuento != null ? Math.round(Number(v.monto_descuento) * 100) : 0,
-                detalles_items: v.detalles_items || undefined,
-                payment_method: isMixto ? 'MIXTO' : (v.metodo_pago?.toLowerCase() || 'efectivo') as any,
-                notes: v.notas || undefined,
-                created_at: v.fecha || v.created_at,
-                monto_efectivo: mEfectivo,
-                monto_yape: mYape,
-                monto_transferencia: mTransf,
-                cash_cents: mEfectivo != null ? Math.round(mEfectivo * 100) : undefined,
-                yape_cents: mYape != null ? Math.round(mYape * 100) : undefined,
-                transfer_cents: mTransf != null ? Math.round(mTransf * 100) : undefined,
-                detalles_pago: v.detalles_pago || undefined,
-                vendedor_nombre: v.vendedor_nombre || 'Recepcionista',
-                vendedor_id: v.vendedor_id || undefined,
-                vendedor: v.vendedor_nombre || 'Recepcionista',
-              };
-            })
-          );
-        }
+      // 8. Ventas de Mostrador
+      const ventasPayload = unwrap(ventasRes) as any;
+      if (ventasPayload && !ventasPayload.error && ventasPayload.data) {
+        setVentasMostrador(
+          ventasPayload.data.map((v: any) => {
+            const isMixto = v.metodo_pago?.toLowerCase() === 'mixto';
+            const mEfectivo = v.monto_efectivo != null ? Number(v.monto_efectivo) : undefined;
+            const mYape = v.monto_yape != null ? Number(v.monto_yape) : undefined;
+            const mTransf = v.monto_transferencia != null ? Number(v.monto_transferencia) : undefined;
+            return {
+              id: v.id,
+              ticket_number: v.ticket_number || `TK-${v.id.substring(0, 5).toUpperCase()}`,
+              client_name: v.cliente_nombre,
+              product_name: v.producto_nombre,
+              quantity: v.cantidad,
+              unit_price_cents: Math.round(Number(v.precio_unitario) * 100),
+              total_price_cents: Math.round(Number(v.total) * 100),
+              subtotal: v.subtotal != null ? Number(v.subtotal) : undefined,
+              subtotal_cents: v.subtotal != null ? Math.round(Number(v.subtotal) * 100) : undefined,
+              monto_descuento: v.monto_descuento != null ? Number(v.monto_descuento) : 0,
+              discount_cents: v.monto_descuento != null ? Math.round(Number(v.monto_descuento) * 100) : 0,
+              detalles_items: v.detalles_items || undefined,
+              payment_method: isMixto ? 'MIXTO' : (v.metodo_pago?.toLowerCase() || 'efectivo') as any,
+              notes: v.notas || undefined,
+              created_at: v.fecha || v.created_at,
+              monto_efectivo: mEfectivo,
+              monto_yape: mYape,
+              monto_transferencia: mTransf,
+              cash_cents: mEfectivo != null ? Math.round(mEfectivo * 100) : undefined,
+              yape_cents: mYape != null ? Math.round(mYape * 100) : undefined,
+              transfer_cents: mTransf != null ? Math.round(mTransf * 100) : undefined,
+              detalles_pago: v.detalles_pago || undefined,
+              vendedor_nombre: v.vendedor_nombre || 'Recepcionista',
+              vendedor_id: v.vendedor_id || undefined,
+              vendedor: v.vendedor_nombre || 'Recepcionista',
+            };
+          })
+        );
       }
 
-      // 9. Egresos (Exclusivo para admin y recepcionista; denegado para VESTUARIO_ADMIN)
-      if (effectiveRole === 'admin' || effectiveRole === 'recepcionista') {
-        const { data: dbExpenses } = await supabase
-          .from('expenses')
-          .select('*')
-          .order('expense_date', { ascending: false });
-        if (dbExpenses) {
-          setExpenses(
-            dbExpenses.map((e: any) => {
-              const statusUpper = (e.status || '').toUpperCase();
-              const estadoUpper = (e.estado || '').toUpperCase();
-              const isVoided =
-                e.status === 'voided' ||
-                statusUpper === 'ELIMINADO' ||
-                statusUpper === 'INACTIVO' ||
-                statusUpper === 'ANULADO' ||
-                statusUpper === 'VOIDED' ||
-                estadoUpper === 'ANULADO' ||
-                estadoUpper === 'ELIMINADO' ||
-                estadoUpper === 'INACTIVO' ||
-                e.voided_at != null;
+      // 9. Egresos
+      const dbExpenses = (unwrap(expensesRes) as any)?.data;
+      if (dbExpenses) {
+        setExpenses(
+          dbExpenses.map((e: any) => {
+            const statusUpper = (e.status || '').toUpperCase();
+            const estadoUpper = (e.estado || '').toUpperCase();
+            const isVoided =
+              e.status === 'voided' ||
+              statusUpper === 'ELIMINADO' ||
+              statusUpper === 'INACTIVO' ||
+              statusUpper === 'ANULADO' ||
+              statusUpper === 'VOIDED' ||
+              estadoUpper === 'ANULADO' ||
+              estadoUpper === 'ELIMINADO' ||
+              estadoUpper === 'INACTIVO' ||
+              e.voided_at != null;
 
-              return {
-                id: e.id,
-                description: e.description,
-                concept: e.description,
-                category: e.category,
-                amount_cents: e.amount_cents,
-                payment_method: e.payment_method === 'cash' ? 'efectivo' : e.payment_method,
-                beneficiary: e.supplier || '',
-                responsible: e.supplier || '',
-                voucher_url: e.receipt_url || undefined,
-                date: e.expense_date,
-                status: isVoided ? 'ANULADO' : (e.status || 'active'),
-                estado: isVoided ? 'ANULADO' : (e.estado || 'ACTIVO'),
-                motivo_anulacion: e.motivo_anulacion || e.void_reason || undefined,
-                voided: isVoided,
-                voided_reason: e.motivo_anulacion || e.void_reason || undefined,
-                voided_by: e.voided_by || undefined,
-                created_at: e.created_at || e.expense_date,
-              };
-            })
-          );
-        }
+            return {
+              id: e.id,
+              description: e.description,
+              concept: e.description,
+              category: e.category,
+              amount_cents: e.amount_cents,
+              payment_method: e.payment_method === 'cash' ? 'efectivo' : e.payment_method,
+              beneficiary: e.supplier || '',
+              responsible: e.supplier || '',
+              voucher_url: e.receipt_url || undefined,
+              date: e.expense_date,
+              status: isVoided ? 'ANULADO' : (e.status || 'active'),
+              estado: isVoided ? 'ANULADO' : (e.estado || 'ACTIVO'),
+              motivo_anulacion: e.motivo_anulacion || e.void_reason || undefined,
+              voided: isVoided,
+              voided_reason: e.motivo_anulacion || e.void_reason || undefined,
+              voided_by: e.voided_by || undefined,
+              created_at: e.created_at || e.expense_date,
+            };
+          })
+        );
       }
 
-      // 10. Configuración de Asistencia & 11. Registros de Asistencia (Solo admin, recepcionista, empleado)
-      if (effectiveRole === 'admin' || effectiveRole === 'recepcionista' || effectiveRole === 'empleado') {
-        const { data: dbAttSettings } = await supabase
-          .from('attendance_settings')
-          .select('*')
-          .limit(1)
-          .maybeSingle();
-        if (dbAttSettings) {
-          setAttendanceSettings({
-            id: dbAttSettings.id,
-            shift_entry_time: dbAttSettings.shift_entry_time || '09:00',
-            shift_exit_time: dbAttSettings.shift_exit_time || '21:00',
-            entry_tolerance_minutes: Number(dbAttSettings.entry_tolerance_minutes ?? 15),
-            exit_tolerance_minutes: Number(dbAttSettings.exit_tolerance_minutes ?? 15),
-            sunday_entry_time: dbAttSettings.sunday_entry_time || '09:00',
-            sunday_exit_time: dbAttSettings.sunday_exit_time || '19:00',
-            sunday_entry_tolerance_minutes: Number(dbAttSettings.sunday_entry_tolerance_minutes ?? 15),
-            sunday_exit_tolerance_minutes: Number(dbAttSettings.sunday_exit_tolerance_minutes ?? 15),
-          });
-        }
-
-        const { data: dbAttendances } = await supabase
-          .from('employee_attendances')
-          .select('*')
-          .order('date', { ascending: false });
-        if (dbAttendances) {
-          setAttendance(
-            dbAttendances.map((a: any) => {
-              const empName = empMap.get(a.employee_id) || 'Colaborador';
-              const rawIn = a.check_in || '';
-              const rawOut = a.check_out || '';
-              const checkInFormatted = rawIn.includes('T')
-                ? new Date(rawIn).toLocaleTimeString('es-PE', {
-                    timeZone: 'America/Lima',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false,
-                  })
-                : rawIn.substring(0, 5) || '09:00';
-              const checkOutFormatted = rawOut
-                ? (rawOut.includes('T')
-                    ? new Date(rawOut).toLocaleTimeString('es-PE', {
-                        timeZone: 'America/Lima',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: false,
-                      })
-                    : rawOut.substring(0, 5))
-                : null;
-
-              return {
-                id: a.id,
-                employee_id: a.employee_id,
-                employee_name: empName,
-                employee_type: (a.employee_type || 'barberia') as any,
-                date: a.date,
-                check_in: checkInFormatted,
-                check_out: checkOutFormatted,
-                worked_minutes: Number(a.worked_minutes || 0),
-                bonus_minutes: Number(a.bonus_minutes || 0),
-                bonus_calculation_type: a.bonus_calculation_type || 'auto',
-                status: (a.status || 'presente') as any,
-                tardy_minutes: Number(a.tardy_minutes || 0),
-                overtime_minutes: Number(a.overtime_minutes || a.bonus_minutes || 0),
-                justification_note: a.justification_note || undefined,
-                justification_document_url: a.justification_document_url || undefined,
-                exit_time: a.exit_time || a.check_out || null,
-                exit_type: a.exit_type || null,
-                exit_reason: a.exit_reason || a.exit_justification || null,
-                is_on_leave: !!a.is_on_leave,
-                leave_start_time: a.leave_start_time || null,
-                leave_reason: a.leave_reason || null,
-                absence_minutes: Number(a.absence_minutes || 0),
-                notes: a.notes || undefined,
-                owed_minutes: Number(a.owed_minutes || 0),
-              };
-            })
-
-          );
-        }
+      // 10. Configuración de Asistencia
+      const dbAttSettings = (unwrap(attSettingsRes) as any)?.data;
+      if (dbAttSettings) {
+        setAttendanceSettings({
+          id: dbAttSettings.id,
+          shift_entry_time: dbAttSettings.shift_entry_time || '09:00',
+          shift_exit_time: dbAttSettings.shift_exit_time || '21:00',
+          entry_tolerance_minutes: Number(dbAttSettings.entry_tolerance_minutes ?? 15),
+          exit_tolerance_minutes: Number(dbAttSettings.exit_tolerance_minutes ?? 15),
+          sunday_entry_time: dbAttSettings.sunday_entry_time || '09:00',
+          sunday_exit_time: dbAttSettings.sunday_exit_time || '19:00',
+          sunday_entry_tolerance_minutes: Number(dbAttSettings.sunday_entry_tolerance_minutes ?? 15),
+          sunday_exit_tolerance_minutes: Number(dbAttSettings.sunday_exit_tolerance_minutes ?? 15),
+        });
       }
 
-      // 11b. Yapeos recibidos en tiempo real (Solo admin y recepcionista)
-      if (effectiveRole === 'admin' || effectiveRole === 'recepcionista') {
-        const { data: dbYapeos } = await supabase
-          .from('yapeos')
-          .select('*')
-          .order('fecha_hora', { ascending: false })
-          .limit(500);
-        if (dbYapeos) {
-          setYapeos(
-            dbYapeos.map((y: any) => ({
-              id: y.id,
-              fecha_hora: y.fecha_hora,
-              fecha_lima: y.fecha_lima || getLimaDateFromTimestamp(y.fecha_hora),
-              pagador: y.pagador,
-              monto: Number(y.monto || 0),
-              codigo_seguridad: y.codigo_seguridad || '',
-              celular_receptor: y.celular_receptor || '',
-              dedupe_key: y.dedupe_key || null,
-              mensaje_original: y.mensaje_original || null,
-              created_at: y.created_at || y.fecha_hora,
-            }))
-          );
-        }
+      // 11. Registros de Asistencia
+      const dbAttendances = (unwrap(attendancesRes) as any)?.data;
+      if (dbAttendances) {
+        setAttendance(
+          dbAttendances.map((a: any) => {
+            const empName = empMap.get(a.employee_id) || 'Colaborador';
+            const rawIn = a.check_in || '';
+            const rawOut = a.check_out || '';
+            const checkInFormatted = rawIn.includes('T')
+              ? new Date(rawIn).toLocaleTimeString('es-PE', {
+                  timeZone: 'America/Lima',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false,
+                })
+              : rawIn.substring(0, 5) || '09:00';
+            const checkOutFormatted = rawOut
+              ? (rawOut.includes('T')
+                  ? new Date(rawOut).toLocaleTimeString('es-PE', {
+                      timeZone: 'America/Lima',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false,
+                    })
+                  : rawOut.substring(0, 5))
+              : null;
+
+            return {
+              id: a.id,
+              employee_id: a.employee_id,
+              employee_name: empName,
+              employee_type: (a.employee_type || 'barberia') as any,
+              date: a.date,
+              check_in: checkInFormatted,
+              check_out: checkOutFormatted,
+              worked_minutes: Number(a.worked_minutes || 0),
+              bonus_minutes: Number(a.bonus_minutes || 0),
+              bonus_calculation_type: a.bonus_calculation_type || 'auto',
+              status: (a.status || 'presente') as any,
+              tardy_minutes: Number(a.tardy_minutes || 0),
+              overtime_minutes: Number(a.overtime_minutes || a.bonus_minutes || 0),
+              justification_note: a.justification_note || undefined,
+              justification_document_url: a.justification_document_url || undefined,
+              exit_time: a.exit_time || a.check_out || null,
+              exit_type: a.exit_type || null,
+              exit_reason: a.exit_reason || a.exit_justification || null,
+              is_on_leave: !!a.is_on_leave,
+              leave_start_time: a.leave_start_time || null,
+              leave_reason: a.leave_reason || null,
+              absence_minutes: Number(a.absence_minutes || 0),
+              notes: a.notes || undefined,
+              owed_minutes: Number(a.owed_minutes || 0),
+            };
+          })
+        );
+      }
+
+      // 11b. Yapeos recibidos en tiempo real
+      const dbYapeos = (unwrap(yapeosRes) as any)?.data;
+      if (dbYapeos) {
+        setYapeos(
+          dbYapeos.map((y: any) => ({
+            id: y.id,
+            fecha_hora: y.fecha_hora,
+            fecha_lima: y.fecha_lima || getLimaDateFromTimestamp(y.fecha_hora),
+            pagador: y.pagador,
+            monto: Number(y.monto || 0),
+            codigo_seguridad: y.codigo_seguridad || '',
+            celular_receptor: y.celular_receptor || '',
+            dedupe_key: y.dedupe_key || null,
+            mensaje_original: y.mensaje_original || null,
+            created_at: y.created_at || y.fecha_hora,
+          }))
+        );
       }
 
       setLastSyncTimestamp(new Date());
     } catch (err) {
       console.warn('Conexión en línea con Supabase completada con fallbacks:', err);
     } finally {
-      setIsDataLoading(false);
+      if (!onlyTables) {
+        setIsDataLoading(false);
+      }
     }
   }, [currentRole]);
 
@@ -1139,7 +1192,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             payload.table === 'employee_attendances' ||
             payload.table === 'attendance_settings'
           ) {
-            fetchAllFromSupabase();
+            pendingRealtimeTablesRef.current.add(payload.table);
+            if (realtimeTimerRef.current) {
+              clearTimeout(realtimeTimerRef.current);
+            }
+            realtimeTimerRef.current = setTimeout(() => {
+              const tablesToRefresh = new Set(pendingRealtimeTablesRef.current);
+              pendingRealtimeTablesRef.current.clear();
+              realtimeTimerRef.current = null;
+              if (tablesToRefresh.size > 0) {
+                fetchAllFromSupabase(tablesToRefresh);
+              }
+            }, 400);
           }
         }
       )
@@ -1148,6 +1212,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
 
     return () => {
+      if (realtimeTimerRef.current) {
+        clearTimeout(realtimeTimerRef.current);
+        realtimeTimerRef.current = null;
+      }
       supabase.removeChannel(channel);
     };
   }, [fetchAllFromSupabase]);

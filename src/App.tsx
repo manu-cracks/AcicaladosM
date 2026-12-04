@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { PWAProvider } from './context/PWAContext';
 import { PWAStatusUI } from './components/common/PWAStatusUI';
@@ -7,38 +7,86 @@ import { ImageLightboxModal } from './components/common/ImageLightboxModal';
 import { CartDrawer } from './components/common/CartDrawer';
 import { Navbar } from './components/common/Navbar';
 import { AdminSidebar } from './components/dashboard/AdminSidebar';
-
-// Public views
-import { PublicLanding } from './components/public/PublicLanding';
-import { PublicServices } from './components/public/PublicServices';
-import { PublicBookingFlow } from './components/public/PublicBookingFlow';
-import { PublicShop } from './components/public/PublicShop';
-import { PublicWardrobe } from './components/public/PublicWardrobe';
-import { PublicLocation } from './components/public/PublicLocation';
-import { ClientPortal } from './components/public/ClientPortal';
 import { ClientLayout } from './components/public/ClientLayout';
-import { PublicTrackingPortal } from './components/public/PublicTrackingPortal';
-
-// Auth views
-import { LoginView } from './components/auth/LoginView';
-import { AuthCallback } from './components/auth/AuthCallback';
-
-// Dashboard views
-import { DashboardHome } from './components/dashboard/DashboardHome';
-import { CalendarioView } from './components/dashboard/CalendarioView';
-import { ReservasManager } from './components/dashboard/ReservasManager';
-import { YapeosView } from './components/dashboard/YapeosView';
-import { POSView } from './components/dashboard/POSView';
-import { AsistenciaView } from './components/dashboard/AsistenciaView';
-import { FinanzasView } from './components/dashboard/FinanzasView';
-import { ColaboradoresView } from './components/dashboard/ColaboradoresView';
-import { VestuarioManager } from './components/dashboard/VestuarioManager';
-import { ReportesView } from './components/dashboard/ReportesView';
-import { ServiciosManager } from './components/dashboard/ServiciosManager';
-import { ProductosManager } from './components/dashboard/ProductosManager';
+import { PublicLanding } from './components/public/PublicLanding';
 import { DashboardSkeleton } from './components/dashboard/DashboardSkeleton';
+import { ShieldCheck, Loader2 } from 'lucide-react';
 
-import { MapPin, Phone, ShieldCheck, Scissors, Loader2 } from 'lucide-react';
+// Lazy-loaded Public views
+const PublicServices = React.lazy(() =>
+  import('./components/public/PublicServices').then((m) => ({ default: m.PublicServices }))
+);
+const PublicBookingFlow = React.lazy(() =>
+  import('./components/public/PublicBookingFlow').then((m) => ({ default: m.PublicBookingFlow }))
+);
+const PublicShop = React.lazy(() =>
+  import('./components/public/PublicShop').then((m) => ({ default: m.PublicShop }))
+);
+const PublicWardrobe = React.lazy(() =>
+  import('./components/public/PublicWardrobe').then((m) => ({ default: m.PublicWardrobe }))
+);
+const PublicLocation = React.lazy(() =>
+  import('./components/public/PublicLocation').then((m) => ({ default: m.PublicLocation }))
+);
+const ClientPortal = React.lazy(() =>
+  import('./components/public/ClientPortal').then((m) => ({ default: m.ClientPortal }))
+);
+const PublicTrackingPortal = React.lazy(() =>
+  import('./components/public/PublicTrackingPortal').then((m) => ({ default: m.PublicTrackingPortal }))
+);
+
+// Lazy-loaded Auth views
+const LoginView = React.lazy(() =>
+  import('./components/auth/LoginView').then((m) => ({ default: m.LoginView }))
+);
+const AuthCallback = React.lazy(() =>
+  import('./components/auth/AuthCallback').then((m) => ({ default: m.AuthCallback }))
+);
+
+// Lazy-loaded Dashboard views (split heavy modules like jsPDF, QR, Barcodes, Charts)
+const DashboardHome = React.lazy(() =>
+  import('./components/dashboard/DashboardHome').then((m) => ({ default: m.DashboardHome }))
+);
+const CalendarioView = React.lazy(() =>
+  import('./components/dashboard/CalendarioView').then((m) => ({ default: m.CalendarioView }))
+);
+const ReservasManager = React.lazy(() =>
+  import('./components/dashboard/ReservasManager').then((m) => ({ default: m.ReservasManager }))
+);
+const YapeosView = React.lazy(() =>
+  import('./components/dashboard/YapeosView').then((m) => ({ default: m.YapeosView }))
+);
+const POSView = React.lazy(() =>
+  import('./components/dashboard/POSView').then((m) => ({ default: m.POSView }))
+);
+const AsistenciaView = React.lazy(() =>
+  import('./components/dashboard/AsistenciaView').then((m) => ({ default: m.AsistenciaView }))
+);
+const FinanzasView = React.lazy(() =>
+  import('./components/dashboard/FinanzasView').then((m) => ({ default: m.FinanzasView }))
+);
+const ColaboradoresView = React.lazy(() =>
+  import('./components/dashboard/ColaboradoresView').then((m) => ({ default: m.ColaboradoresView }))
+);
+const VestuarioManager = React.lazy(() =>
+  import('./components/dashboard/VestuarioManager').then((m) => ({ default: m.VestuarioManager }))
+);
+const ReportesView = React.lazy(() =>
+  import('./components/dashboard/ReportesView').then((m) => ({ default: m.ReportesView }))
+);
+const ServiciosManager = React.lazy(() =>
+  import('./components/dashboard/ServiciosManager').then((m) => ({ default: m.ServiciosManager }))
+);
+const ProductosManager = React.lazy(() =>
+  import('./components/dashboard/ProductosManager').then((m) => ({ default: m.ProductosManager }))
+);
+
+const ViewLoader: React.FC = () => (
+  <div className="flex flex-col items-center justify-center min-h-[320px] space-y-3">
+    <Loader2 className="w-7 h-7 text-[#C8A45C] animate-spin" />
+    <p className="text-xs text-neutral-400">Cargando módulo...</p>
+  </div>
+);
 
 const AppContent: React.FC = () => {
   const { activeView, setActiveView, currentRole, currentUser, isAuthLoading, isDataLoading } = useApp();
@@ -95,8 +143,10 @@ const AppContent: React.FC = () => {
         <div className="flex-1 flex flex-col">
           <Navbar />
           <main className="flex-1">
-            {activeView === '/auth/login' && <LoginView />}
-            {activeView === '/auth/callback' && <AuthCallback />}
+            <Suspense fallback={<ViewLoader />}>
+              {activeView === '/auth/login' && <LoginView />}
+              {activeView === '/auth/callback' && <AuthCallback />}
+            </Suspense>
           </main>
         </div>
       ) : isDashboard ? (
@@ -133,37 +183,43 @@ const AppContent: React.FC = () => {
               </div>
             ) : isDataLoading ? (
               <DashboardSkeleton />
-            ) : isVestuarioAdmin ? (
-              <VestuarioManager />
             ) : (
-              <>
-                {activeView === '/dashboard' && <DashboardHome />}
-                {activeView === '/dashboard/calendario' && <CalendarioView />}
-                {activeView === '/dashboard/reservas' && <ReservasManager />}
-                {activeView === '/dashboard/yapeos' && <YapeosView />}
-                {activeView === '/dashboard/ventas' && <POSView />}
-                {activeView === '/dashboard/reportes' && <ReportesView />}
-                {(activeView === '/dashboard/egresos' || activeView === '/dashboard/finanzas') && <FinanzasView />}
-                {(activeView === '/dashboard/empleados' || activeView === '/dashboard/colaboradores') && <ColaboradoresView />}
-                {activeView === '/dashboard/asistencia' && <AsistenciaView />}
-                {activeView === '/dashboard/servicios' && <ServiciosManager />}
-                {activeView === '/dashboard/vestuario' && <VestuarioManager />}
-                {activeView === '/dashboard/productos' && <ProductosManager />}
-              </>
+              <Suspense fallback={<DashboardSkeleton />}>
+                {isVestuarioAdmin ? (
+                  <VestuarioManager />
+                ) : (
+                  <>
+                    {activeView === '/dashboard' && <DashboardHome />}
+                    {activeView === '/dashboard/calendario' && <CalendarioView />}
+                    {activeView === '/dashboard/reservas' && <ReservasManager />}
+                    {activeView === '/dashboard/yapeos' && <YapeosView />}
+                    {activeView === '/dashboard/ventas' && <POSView />}
+                    {activeView === '/dashboard/reportes' && <ReportesView />}
+                    {(activeView === '/dashboard/egresos' || activeView === '/dashboard/finanzas') && <FinanzasView />}
+                    {(activeView === '/dashboard/empleados' || activeView === '/dashboard/colaboradores') && <ColaboradoresView />}
+                    {activeView === '/dashboard/asistencia' && <AsistenciaView />}
+                    {activeView === '/dashboard/servicios' && <ServiciosManager />}
+                    {activeView === '/dashboard/vestuario' && <VestuarioManager />}
+                    {activeView === '/dashboard/productos' && <ProductosManager />}
+                  </>
+                )}
+              </Suspense>
             )}
           </main>
         </div>
       ) : (
         // PUBLIC PORTAL LAYOUT (CON VIDEO DE FONDO PERSISTENTE)
         <ClientLayout>
-          {activeView === '/' && <PublicLanding />}
-          {activeView === '/servicios' && <PublicServices />}
-          {activeView === '/reservar' && <PublicBookingFlow />}
-          {(activeView === '/tienda' || activeView === '/productos') && <PublicShop />}
-          {activeView === '/vestuario' && <PublicWardrobe />}
-          {activeView === '/ubicacion' && <PublicLocation />}
-          {activeView === '/mi-cuenta' && <ClientPortal />}
-          {activeView === '/rastrear' && <PublicTrackingPortal />}
+          <Suspense fallback={<ViewLoader />}>
+            {activeView === '/' && <PublicLanding />}
+            {activeView === '/servicios' && <PublicServices />}
+            {activeView === '/reservar' && <PublicBookingFlow />}
+            {(activeView === '/tienda' || activeView === '/productos') && <PublicShop />}
+            {activeView === '/vestuario' && <PublicWardrobe />}
+            {activeView === '/ubicacion' && <PublicLocation />}
+            {activeView === '/mi-cuenta' && <ClientPortal />}
+            {activeView === '/rastrear' && <PublicTrackingPortal />}
+          </Suspense>
         </ClientLayout>
       )}
     </div>
