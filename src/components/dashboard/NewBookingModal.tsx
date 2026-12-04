@@ -139,6 +139,7 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
   const [startTime, setStartTime] = useState(getDeviceCurrentTime);
   const [assignmentMode, setAssignmentMode] = useState<'auto' | 'manual'>('auto');
   const [serviceAssignments, setServiceAssignments] = useState<Record<string, string>>({});
+  const [allowOverbooking, setAllowOverbooking] = useState<boolean>(false);
 
   // Carga reactiva de citas frescas desde Supabase para la fecha seleccionada
   const [dateBookings, setDateBookings] = useState<Booking[]>([]);
@@ -762,6 +763,8 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
   }, [scheduledServices, getEffectiveEmployeeForService]);
 
   const hasDuplicateCollision = duplicateSpecialistCollisions.length > 0;
+  const hasAnyScheduleConflict =
+    hasAvailabilityConflict || hasDuplicateCollision || blockAvailabilityConflicts.length > 0;
 
   // Botón Submit habilitado/deshabilitado
   const canSubmit = useMemo(() => {
@@ -770,8 +773,7 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
     if (!clientLastName.trim()) return false;
     if (selectedServicesList.length === 0) return false;
     if (!allServicesAssigned) return false;
-    if (hasAvailabilityConflict) return false;
-    if (hasDuplicateCollision) return false;
+    if (hasAnyScheduleConflict && !allowOverbooking) return false;
     if (paymentType === 'completo' && isMixto && !isMixtoSumValid) return false;
     if (paymentType === 'adelanto' && !isAdvanceAmountValid) return false;
     return true;
@@ -781,8 +783,8 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
     clientLastName,
     selectedServicesList,
     allServicesAssigned,
-    hasAvailabilityConflict,
-    hasDuplicateCollision,
+    hasAnyScheduleConflict,
+    allowOverbooking,
     paymentType,
     isMixto,
     isMixtoSumValid,
@@ -825,25 +827,25 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
       return;
     }
 
-    if (hasDuplicateCollision) {
+    if (!allowOverbooking && hasDuplicateCollision) {
       const firstCol = duplicateSpecialistCollisions[0];
       setSubmitError(
-        `Conflicto de asignación simultánea: ${firstCol.employee.full_name} fue asignado/a a ${firstCol.serviceNames.length} servicios en el mismo horario ("${firstCol.serviceNames.join('" y "')}"). Asigne horarios o especialistas diferentes.`
+        `Conflicto de asignación simultánea: ${firstCol.employee.full_name} fue asignado/a a ${firstCol.serviceNames.length} servicios en el mismo horario ("${firstCol.serviceNames.join('" y "')}"). Asigne horarios o especialistas diferentes, o active "Permitir cruce de horario".`
       );
       return;
     }
 
-    if (blockAvailabilityConflicts.length > 0) {
+    if (!allowOverbooking && blockAvailabilityConflicts.length > 0) {
       setSubmitError(blockAvailabilityConflicts[0].message);
       return;
     }
 
-    if (hasAvailabilityConflict) {
+    if (!allowOverbooking && hasAvailabilityConflict) {
       const firstConf = activeConflictItems[0];
       setSubmitError(
         `Conflicto de disponibilidad en "${firstConf?.item?.service?.name || 'Servicio'}": ${
           firstConf?.employee?.full_name || 'Especialista'
-        } no está disponible (${firstConf?.message || 'Horario ocupado'}). Seleccione otro horario o asigne colaboradores libres.`
+        } no está disponible (${firstConf?.message || 'Horario ocupado'}). Seleccione otro horario/colaborador o active "Permitir cruce de horario".`
       );
       return;
     }
@@ -1410,13 +1412,29 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
               </div>
             </div>
 
-            {/* Alerta de Colisión Reactiva de Disponibilidad y/o Duplicados */}
-            {(hasAvailabilityConflict || hasDuplicateCollision) && (
-              <div className="p-3.5 rounded-xl bg-red-950/60 border-2 border-red-500/80 text-red-200 space-y-2.5 animate-fadeIn shadow-lg">
+            {/* Alerta de Colisión Reactiva de Disponibilidad y/o Duplicados (con opción de Sobrecupo) */}
+            {hasAnyScheduleConflict && (
+              <div
+                className={`p-3.5 rounded-xl border-2 space-y-2.5 animate-fadeIn shadow-lg transition-colors ${
+                  allowOverbooking
+                    ? 'bg-amber-950/50 border-amber-500/80 text-amber-100'
+                    : 'bg-red-950/60 border-red-500/80 text-red-200'
+                }`}
+              >
                 <div className="flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-                  <strong className="text-red-200 text-xs font-bold uppercase tracking-wide">
-                    Atención: Hay conflictos de horario que impiden guardar la reserva
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 ${
+                      allowOverbooking ? 'text-amber-400' : 'text-red-400'
+                    }`}
+                  />
+                  <strong
+                    className={`text-xs font-bold uppercase tracking-wide ${
+                      allowOverbooking ? 'text-amber-200' : 'text-red-200'
+                    }`}
+                  >
+                    {allowOverbooking
+                      ? 'Sobrecupo autorizado: se guardará la reserva con cruce de horario'
+                      : 'Atención: Hay conflictos de horario detectados'}
                   </strong>
                 </div>
 
@@ -1427,7 +1445,7 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
                     </span>
                     {duplicateSpecialistCollisions.map((col, cIdx) => (
                       <span key={cIdx} className="block text-[11px] text-amber-200/90">
-                        • <strong>{col.employee.full_name}</strong> está asignado a {col.serviceNames.length} servicios al mismo tiempo ({col.serviceNames.join(', ')}). Debe asignar colaboradores distintos.
+                        • <strong>{col.employee.full_name}</strong> está asignado a {col.serviceNames.length} servicios al mismo tiempo ({col.serviceNames.join(', ')}).
                       </span>
                     ))}
                   </div>
@@ -1453,9 +1471,34 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
                   </div>
                 )}
 
-                <div className="text-[10px] text-red-300/80 pl-6 pt-0.5 font-medium">
-                  ⚠️ El botón de confirmación está bloqueado preventivamente hasta que se elija un horario o especialista libre.
-                </div>
+                {!hasAvailabilityConflict && !hasDuplicateCollision && blockAvailabilityConflicts.length > 0 && (
+                  <div className="space-y-1 pl-6 border-l border-red-500/30">
+                    <span className="block text-[11px] text-red-200/90 leading-snug">
+                      • {blockAvailabilityConflicts[0].message}
+                    </span>
+                  </div>
+                )}
+
+                <label
+                  className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer select-none transition ${
+                    allowOverbooking
+                      ? 'bg-amber-500/20 border-amber-400/70 text-amber-100'
+                      : 'bg-black/35 border-red-500/40 text-neutral-100 hover:border-amber-400/60'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={allowOverbooking}
+                    onChange={(e) => {
+                      setAllowOverbooking(e.target.checked);
+                      if (e.target.checked) setSubmitError(null);
+                    }}
+                    className="w-4 h-4 rounded accent-[#C8A45C] cursor-pointer shrink-0"
+                  />
+                  <span className="text-xs font-semibold leading-snug">
+                    Permitir cruce de horario / Sobrecupo (alta concurrencia)
+                  </span>
+                </label>
               </div>
             )}
 
@@ -2124,10 +2167,8 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
                     : 'bg-neutral-850 text-neutral-500 cursor-not-allowed border border-neutral-700/50 opacity-60'
                 }`}
                 title={
-                  hasAvailabilityConflict
-                    ? 'No se puede guardar: Hay conflicto de disponibilidad con el especialista'
-                    : hasDuplicateCollision
-                    ? 'No se puede guardar: Hay colaboradores asignados a múltiples servicios a la vez'
+                  hasAnyScheduleConflict && !allowOverbooking
+                    ? 'Hay cruce de horario: marque "Permitir cruce de horario / Sobrecupo" o elija otro horario'
                     : sanitizeDni(clientDni).length !== 8
                     ? 'Debe ingresar un DNI válido de 8 dígitos'
                     : !clientFirstName.trim() || !clientLastName.trim()
@@ -2138,7 +2179,13 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
                 }
               >
                 <Plus className="w-4 h-4" />
-                <span>{isSubmitting ? 'Guardando Reserva...' : 'Confirmar y Crear Cita'}</span>
+                <span>
+                  {isSubmitting
+                    ? 'Guardando Reserva...'
+                    : hasAnyScheduleConflict && allowOverbooking
+                    ? 'Confirmar Cita (Sobrecupo)'
+                    : 'Confirmar y Crear Cita'}
+                </span>
               </button>
             </div>
           </div>
