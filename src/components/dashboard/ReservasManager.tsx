@@ -611,6 +611,71 @@ export const ReservasManager: React.FC = () => {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
   const [bookingToDelete, setBookingToDelete] = useState<Booking | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [togglingAttendedId, setTogglingAttendedId] = useState<string | null>(null);
+
+  const isBookingAttended = (b: Booking): boolean => {
+    if (Boolean(b.completed_at) || b.status === 'completada') return true;
+    if (b.services && b.services.length > 0) {
+      return b.services.every((s) => Boolean(s.liberado_at) || s.status === 'completada');
+    }
+    return false;
+  };
+
+  const handleToggleAttended = async (b: Booking) => {
+    const currentlyAttended = isBookingAttended(b);
+    if (currentlyAttended) {
+      const ok = window.confirm(
+        `¿Deseas desmarcar la cita #${b.code} (${b.client_name}) como atendida?`
+      );
+      if (!ok) return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextCompletedAt = currentlyAttended ? null : nowIso;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(b.id));
+
+    setTogglingAttendedId(b.id);
+    try {
+      if (isUuid) {
+        const { error: updErr } = await supabase
+          .from('bookings')
+          .update({ completed_at: nextCompletedAt })
+          .eq('id', b.id);
+        if (updErr) throw updErr;
+
+        if (currentlyAttended && b.services && b.services.some((s) => Boolean(s.liberado_at) || s.status === 'completada')) {
+          await supabase
+            .from('booking_services')
+            .update({ liberado_at: null, status: 'confirmada' })
+            .eq('booking_id', b.id);
+        }
+      }
+
+      setBookings((prev) =>
+        prev.map((bk) => {
+          if (bk.id !== b.id) return bk;
+          return {
+            ...bk,
+            completed_at: nextCompletedAt || undefined,
+            status: nextCompletedAt ? 'completada' : bk.confirmed_at ? 'confirmada' : 'pendiente',
+            services: currentlyAttended
+              ? (bk.services || []).map((s) => ({
+                  ...s,
+                  liberado_at: undefined,
+                  status: 'confirmada',
+                }))
+              : bk.services,
+          };
+        })
+      );
+      pulseRealtime();
+    } catch (err: any) {
+      console.error('Error al actualizar estado de atención:', err);
+      alert('No se pudo actualizar el estado de atención: ' + (err?.message || 'Error de conexión'));
+    } finally {
+      setTogglingAttendedId(null);
+    }
+  };
 
   // Payment Form State
   const [paymentMethod, setPaymentMethod] = useState<'yape' | 'efectivo' | 'mixto'>('yape');
@@ -1242,6 +1307,7 @@ export const ReservasManager: React.FC = () => {
                     b.services &&
                       b.services.some((s) => s.solicitud_eliminacion === true)
                   );
+                  const isAttended = isBookingAttended(b);
 
                   return (
                     <React.Fragment key={b.id}>
@@ -1249,6 +1315,8 @@ export const ReservasManager: React.FC = () => {
                         className={`transition group overflow-x-auto whitespace-nowrap scrollbar-thin scrollbar-thumb-gray-700/50 hover:scrollbar-thumb-gray-500 scrollbar-track-transparent ${
                           hasPendingDeletion
                             ? 'bg-red-950/25 hover:bg-red-900/35 border-l-4 border-orange-500'
+                            : isAttended
+                            ? 'bg-gradient-to-r from-sky-500/20 via-cyan-400/15 to-sky-500/10 hover:from-sky-500/30 hover:via-cyan-400/25 hover:to-sky-500/20 border-l-4 border-sky-400 shadow-[inset_0_0_24px_rgba(56,189,248,0.22)]'
                             : 'hover:bg-[#1A1813]/40'
                         }`}
                       >
@@ -1263,6 +1331,12 @@ export const ReservasManager: React.FC = () => {
                               <span>#{b.code}</span>
                               {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                             </button>
+                            {isAttended && (
+                              <span className="inline-flex items-center gap-1 text-[9px] uppercase font-extrabold px-2 py-0.5 rounded-full bg-gradient-to-r from-sky-300 via-cyan-200 to-sky-400 text-slate-950 border border-sky-200/80 shadow-[0_0_12px_rgba(56,189,248,0.6)] whitespace-nowrap">
+                                <CheckCircle2 className="w-2.5 h-2.5 text-slate-950 shrink-0" />
+                                Atendida
+                              </span>
+                            )}
                             {hasPendingDeletion && (
                               <span className="inline-flex items-center gap-1 text-[9px] uppercase font-bold px-2 py-0.5 rounded-full bg-orange-950/90 text-orange-400 border border-orange-500/60 shadow-sm animate-pulse whitespace-nowrap">
                                 <AlertTriangle className="w-2.5 h-2.5 text-orange-400 shrink-0" />
@@ -1336,6 +1410,26 @@ export const ReservasManager: React.FC = () => {
                         {/* Actions */}
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
+                            {/* Botón Atendida (Resaltado Celeste Metálico Brillante) */}
+                            <button
+                              type="button"
+                              disabled={togglingAttendedId === b.id}
+                              onClick={() => handleToggleAttended(b)}
+                              className={`px-2.5 py-1 rounded font-bold text-[11px] transition flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                                isAttended
+                                  ? 'bg-gradient-to-r from-sky-400 via-cyan-300 to-sky-400 text-slate-950 border border-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.55)] hover:brightness-110'
+                                  : 'bg-neutral-800 hover:bg-sky-500/25 text-sky-300 hover:text-sky-100 border border-sky-500/40'
+                              }`}
+                              title={
+                                isAttended
+                                  ? 'Cita atendida (clic para desmarcar)'
+                                  : 'Marcar cita como atendida'
+                              }
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isAttended ? 'ATENDIDA' : 'Atender'}</span>
+                            </button>
+
                             {/* Pay Button con Bloqueo Estricto si hasPendingDeletion */}
                             <button
                               type="button"
