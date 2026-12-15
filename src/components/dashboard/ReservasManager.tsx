@@ -1424,12 +1424,12 @@ export const ReservasManager: React.FC = () => {
                         {/* Actions */}
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
-                            {/* Botón Atendida (Resaltado Celeste Metálico Brillante) */}
+                            {/* Botón Atendida (Solo ícono Check, Resaltado Celeste Metálico Brillante) */}
                             <button
                               type="button"
                               disabled={togglingAttendedId === b.id}
                               onClick={() => handleToggleAttended(b)}
-                              className={`px-2.5 py-1 rounded font-bold text-[11px] transition flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                              className={`p-1.5 rounded transition flex items-center justify-center cursor-pointer disabled:opacity-50 ${
                                 isAttended
                                   ? 'bg-gradient-to-r from-sky-400 via-cyan-300 to-sky-400 text-slate-950 border border-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.55)] hover:brightness-110'
                                   : 'bg-neutral-800 hover:bg-sky-500/25 text-sky-300 hover:text-sky-100 border border-sky-500/40'
@@ -1439,9 +1439,9 @@ export const ReservasManager: React.FC = () => {
                                   ? 'Cita atendida (clic para desmarcar)'
                                   : 'Marcar cita como atendida'
                               }
+                              aria-label={isAttended ? 'Cita atendida' : 'Marcar cita como atendida'}
                             >
-                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                              <span>{isAttended ? 'ATENDIDA' : 'Atender'}</span>
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
                             </button>
 
                             {/* Pay Button con Bloqueo Estricto si hasPendingDeletion */}
@@ -1472,19 +1472,6 @@ export const ReservasManager: React.FC = () => {
                               )}
                             </button>
 
-                            {/* Payment History & Audit */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedBookingForHistory(b);
-                                setIsHistoryModalOpen(true);
-                              }}
-                              className="p-1.5 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 hover:text-white transition cursor-pointer border border-neutral-700/50"
-                              title="Historial de pagos y auditoría"
-                            >
-                              <History className="w-3.5 h-3.5" />
-                            </button>
-
                             {/* Print Ticket */}
                             <button
                               type="button"
@@ -1497,19 +1484,6 @@ export const ReservasManager: React.FC = () => {
                             >
                               <Printer className="w-3.5 h-3.5" />
                             </button>
-
-                            {/* WhatsApp Notification */}
-                            <a
-                              href={`https://wa.me/${b.client_phone.replace(/\D/g, '')}?text=${encodeURIComponent(
-                                `¡Hola ${b.client_name}! Te confirmamos tu cita #${b.code} en Acicalados para el ${b.date} a las ${b.start_time}. Saldo pendiente: ${formatSoles(saldo)}.`
-                              )}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="p-1.5 rounded bg-neutral-800 hover:bg-emerald-900/50 text-emerald-400 transition border border-emerald-900/40"
-                              title="Enviar recordatorio WhatsApp"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" />
-                            </a>
 
                             {/* Botón Editar Reserva (Exclusivo Administrador - Oculto para Recepcionista) */}
                             {isAdmin && (
