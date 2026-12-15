@@ -9,6 +9,15 @@ export interface CachedDniEntry {
 
 const STORAGE_KEY = 'acicalados_dni_cache_v1';
 const MAX_LOCAL_ENTRIES = 1000;
+const SEQUENTIAL_DUMMY_DNIS = new Set(['12345678', '87654321', '01234567', '76543210']);
+
+export function isPlaceholderDni(dni: string): boolean {
+  const clean = sanitizeDni(dni);
+  if (!isValidDni(clean)) return true;
+  if (/^(\d)\1{7}$/.test(clean)) return true;
+  if (SEQUENTIAL_DUMMY_DNIS.has(clean)) return true;
+  return false;
+}
 
 const memoryCache = new Map<string, CachedDniEntry>();
 let localLoaded = false;
@@ -126,5 +135,45 @@ export async function saveDniToCache(
     );
   } catch {
     // Ignore RLS/network errors on background remote cache write
+  }
+}
+
+/**
+ * Auto-guarda un DNI ingresado manualmente en Reservas solo si:
+ * - No es un DNI ficticio/relleno (ej. 99999999, 88888888, 12345678)
+ * - Tiene nombres y apellidos reales (>= 2 caracteres cada uno)
+ * - No sobrescribe registros oficiales existentes en `public.dni_cache` (ignoreDuplicates: true)
+ */
+export async function saveManualDniToCacheIfMissing(
+  entry: CachedDniEntry,
+  source: string = 'manual_reservas'
+): Promise<void> {
+  const cleanDni = sanitizeDni(entry.dni);
+  const nombres = (entry.nombres || '').trim();
+  const apellidos = (entry.apellidos || '').trim();
+
+  if (isPlaceholderDni(cleanDni) || nombres.length < 2 || apellidos.length < 2) {
+    return;
+  }
+
+  loadLocalStorageCache();
+  if (!memoryCache.has(cleanDni)) {
+    memoryCache.set(cleanDni, { dni: cleanDni, nombres, apellidos });
+    persistLocalStorageCache();
+  }
+
+  try {
+    await (supabase as any).from('dni_cache').upsert(
+      {
+        dni: cleanDni,
+        nombres,
+        apellidos,
+        source,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'dni', ignoreDuplicates: true }
+    );
+  } catch {
+    // Non-blocking background cache write
   }
 }

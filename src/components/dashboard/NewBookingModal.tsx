@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Service, Employee, formatSoles, BusinessCategory, Booking } from '../../types';
 import { getTodayDateString } from '../../data/initialData';
@@ -17,6 +17,7 @@ import {
   DNI_PLACEHOLDER,
 } from '../../lib/validators';
 import { consultarDniReservasApi } from '../../lib/consultaDniReservas';
+import { isPlaceholderDni, saveManualDniToCacheIfMissing } from '../../lib/dniCache';
 import { supabase } from '../../lib/supabase/client';
 import {
   Plus,
@@ -83,11 +84,12 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
     type: 'success' | 'warning' | 'error';
     message: string;
   } | null>(null);
+  const lastAutoSearchedDniRef = useRef<string>('');
 
   const fullClientName = `${clientFirstName.trim()} ${clientLastName.trim()}`.trim();
 
-  const handleConsultarDni = async () => {
-    const cleanDni = sanitizeDni(clientDni);
+  const handleConsultarDni = useCallback(async (overrideDni?: string) => {
+    const cleanDni = sanitizeDni(typeof overrideDni === 'string' ? overrideDni : clientDni);
     if (cleanDni.length !== 8) {
       setDniError(true);
       setDniFeedback({
@@ -97,6 +99,7 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
       return;
     }
 
+    lastAutoSearchedDniRef.current = cleanDni;
     setIsSearchingDni(true);
     setDniError(false);
     setDniFeedback(null);
@@ -127,7 +130,23 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
     } finally {
       setIsSearchingDni(false);
     }
-  };
+  }, [clientDni]);
+
+  // Auto-búsqueda al completar los 8 dígitos válidos del DNI (sin requerir clic en la lupa)
+  useEffect(() => {
+    if (!isOpen) {
+      lastAutoSearchedDniRef.current = '';
+      return;
+    }
+    const cleanDni = sanitizeDni(clientDni);
+    if (cleanDni.length < 8) {
+      lastAutoSearchedDniRef.current = '';
+      return;
+    }
+    if (cleanDni.length === 8 && !isPlaceholderDni(cleanDni) && lastAutoSearchedDniRef.current !== cleanDni) {
+      void handleConsultarDni(cleanDni);
+    }
+  }, [clientDni, isOpen, handleConsultarDni]);
 
   // 2. Filtros y Búsqueda de Servicios
   const [categoryFilter, setCategoryFilter] = useState<'todos' | 'barberia' | 'spa'>('todos');
@@ -954,7 +973,18 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
         payment_notes: paymentNotes || undefined,
       });
 
+      // Auto-guardar DNI en caché compartida si fue ingresado manualmente (sin sobrescribir datos oficiales)
+      void saveManualDniToCacheIfMissing(
+        {
+          dni: cleanDni,
+          nombres: clientFirstName.trim(),
+          apellidos: clientLastName.trim(),
+        },
+        'manual_reservas'
+      );
+
       // Limpiar formulario y cerrar
+      lastAutoSearchedDniRef.current = '';
       setClientDni('');
       setClientFirstName('');
       setClientLastName('');
@@ -1086,7 +1116,7 @@ export const NewBookingModal: React.FC<NewBookingModalProps> = ({
                   />
                   <button
                     type="button"
-                    onClick={handleConsultarDni}
+                    onClick={() => void handleConsultarDni()}
                     disabled={isSearchingDni || sanitizeDni(clientDni).length !== 8}
                     title="Consultar DNI en RENIEC / API Reservas"
                     aria-label="Buscar datos por DNI"

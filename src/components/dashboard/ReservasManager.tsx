@@ -1365,12 +1365,26 @@ export const ReservasManager: React.FC = () => {
                           </span>
                         </td>
 
-                        {/* Services Count */}
-                        <td className="py-3 px-4 text-neutral-300">
+                        {/* Services List */}
+                        <td className="py-3 px-4 text-neutral-300 whitespace-normal min-w-[170px] max-w-[260px]">
                           {renderCategoryBadge(effectiveCategory)}
-                          <span className="text-[10px] text-neutral-500 block mt-1">
-                            {(b.services || []).length} {(b.services || []).length === 1 ? 'servicio' : 'servicios'}
-                          </span>
+                          {(b.services || []).length > 0 ? (
+                            <ul className="mt-1 space-y-0.5 text-[11px] leading-snug text-neutral-200">
+                              {(b.services || []).map((srv, idx) => (
+                                <li
+                                  key={srv.id || `${b.id}-srv-${idx}`}
+                                  className="flex items-start gap-1"
+                                >
+                                  <span className="text-[#C8A45C] shrink-0">•</span>
+                                  <span className="break-words">{srv.service_name}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <span className="text-[10px] text-neutral-500 block mt-1">
+                              Sin servicios
+                            </span>
+                          )}
                         </td>
 
                         {/* Total */}
