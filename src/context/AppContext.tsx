@@ -534,25 +534,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return rows;
       };
 
-      // Construir query de reservas según rol
-      const buildBookingsPromise = () => {
-        if (!shouldFetch('bookings') && !shouldFetch('booking_services')) return Promise.resolve(null);
-        if (isVestuarioAdmin) return Promise.resolve(null);
-        if (!currentAuthUser && !isAdminOrReception) return Promise.resolve(null);
+      // Construir query paginada de reservas según rol (supera límite de 1,000 filas de PostgREST)
+      const buildBookingsPromise = async () => {
+        if (!shouldFetch('bookings') && !shouldFetch('booking_services')) return null;
+        if (isVestuarioAdmin) return null;
+        if (!currentAuthUser && !isAdminOrReception) return null;
 
-        let bookingsQuery = supabase
-          .from('bookings')
-          .select('*, booking_services(*)')
-          .order('created_at', { ascending: false });
+        const BOOKINGS_PAGE_SIZE = 1000;
+        const rows: any[] = [];
+        let from = 0;
 
-        if (currentAuthUser && effectiveRole === 'cliente') {
-          if (currentAuthUser.email) {
-            bookingsQuery = bookingsQuery.or(`user_id.eq.${currentAuthUser.id},client_email.eq.${currentAuthUser.email}`);
-          } else {
-            bookingsQuery = bookingsQuery.eq('user_id', currentAuthUser.id);
+        while (true) {
+          let bookingsQuery = supabase
+            .from('bookings')
+            .select('*, booking_services(*)')
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true })
+            .range(from, from + BOOKINGS_PAGE_SIZE - 1);
+
+          if (currentAuthUser && effectiveRole === 'cliente') {
+            if (currentAuthUser.email) {
+              bookingsQuery = bookingsQuery.or(`user_id.eq.${currentAuthUser.id},client_email.eq.${currentAuthUser.email}`);
+            } else {
+              bookingsQuery = bookingsQuery.eq('user_id', currentAuthUser.id);
+            }
           }
+
+          const { data: chunk, error } = await bookingsQuery;
+          if (error) return { data: null, error };
+          if (!chunk || chunk.length === 0) break;
+          rows.push(...chunk);
+          if (chunk.length < BOOKINGS_PAGE_SIZE) break;
+          from += BOOKINGS_PAGE_SIZE;
         }
-        return bookingsQuery;
+
+        return { data: rows, error: null };
       };
 
       // Construir query de ventas de mostrador según rol
