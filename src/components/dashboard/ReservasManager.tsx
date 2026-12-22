@@ -562,6 +562,7 @@ export const ReservasManager: React.FC = () => {
     openTicketModal,
     isDataLoading,
     pulseRealtime,
+    ensureDateLoaded,
   } = useApp();
 
   if (isDataLoading) {
@@ -576,6 +577,11 @@ export const ReservasManager: React.FC = () => {
   // Filters
   const [dateFilter, setDateFilter] = useState<'hoy' | 'manana' | 'todas' | 'custom'>('hoy');
   const [customDate, setCustomDate] = useState<string>('');
+  useEffect(() => {
+    if (dateFilter === 'custom' && customDate) {
+      void ensureDateLoaded(customDate);
+    }
+  }, [dateFilter, customDate, ensureDateLoaded]);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 

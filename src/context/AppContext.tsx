@@ -145,6 +145,7 @@ interface AppContextType {
   deleteBookingServiceWithExtorno: (bookingId: string, serviceItemId: string, serviceIndex: number) => Promise<any>;
   deleteBooking: (bookingId: string) => Promise<boolean>;
   editBooking: (bookingId: string, updates: Partial<Booking>) => Promise<boolean>;
+  ensureDateLoaded: (targetDate: string) => Promise<void>;
 
   // POS
   registerVentaMostrador: (venta: Omit<VentaMostrador, 'id' | 'ticket_number' | 'created_at'> & { created_at?: string }) => VentaMostrador;
@@ -436,6 +437,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const pendingRealtimeTablesRef = useRef<Set<string>>(new Set());
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadedHistoricDatesRef = useRef<Set<string>>(new Set());
+
+  const getActiveWindowStartDate = useCallback((): string => {
+    const todayStr = getTodayDateString();
+    const d = new Date(`${todayStr}T12:00:00`);
+    d.setDate(d.getDate() - 14);
+    return d.toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+  }, []);
   const [employeeBlocks, setEmployeeBlocks] = useState<EmployeeBlock[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [paymentLogs, setPaymentLogs] = useState<PaymentLog[]>([]);
@@ -514,6 +523,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return rows;
       };
 
+      const windowStartDate = getActiveWindowStartDate();
+
       const fetchPaymentsAll = async () => {
         const PAYMENTS_PAGE_SIZE = 1000;
         const rows: any[] = [];
@@ -522,6 +533,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const { data: chunk, error } = await supabase
             .from('payment_logs')
             .select('*')
+            .gte('created_at', `${windowStartDate}T00:00:00-05:00`)
             .order('created_at', { ascending: false })
             .order('id', { ascending: true })
             .range(from, from + PAYMENTS_PAGE_SIZE - 1);
@@ -534,7 +546,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return rows;
       };
 
-      // Construir query paginada de reservas según rol (supera límite de 1,000 filas de PostgREST)
+      // Construir query por ventana activa (últimos 14 días + TODAS las citas futuras)
+      // Evita carga acumulativa histórica y garantiza que citas futuras nunca se corten.
       const buildBookingsPromise = async () => {
         if (!shouldFetch('bookings') && !shouldFetch('booking_services')) return null;
         if (isVestuarioAdmin) return null;
@@ -558,6 +571,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             } else {
               bookingsQuery = bookingsQuery.eq('user_id', currentAuthUser.id);
             }
+          } else {
+            bookingsQuery = bookingsQuery.gte('booking_date', windowStartDate);
           }
 
           const { data: chunk, error } = await bookingsQuery;
@@ -855,92 +870,114 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }));
       }
 
-      // 6. Reservas
+      // 6. Reservas (preserva fechas históricas ya consultadas bajo demanda)
       const bookingsPayload = unwrap(bookingsRes) as any;
       if (bookingsPayload && !bookingsPayload.error && bookingsPayload.data) {
-        setBookings(
-          bookingsPayload.data.map((b: any) => ({
-            id: b.id,
-            code: b.booking_code,
-            client_name: `${b.client_first_name} ${b.client_last_name}`.trim(),
-            client_phone: sanitizePhone(b.client_phone) || '',
-            client_email: b.client_email || '',
-            client_dni: sanitizeDni(b.client_dni) || '',
-            date: b.booking_date,
-            start_time: b.start_time?.substring(0, 5) || '10:00',
-            end_time: b.end_time?.substring(0, 5) || '11:00',
-            type: b.service_type as any,
-            assigned_employee_id: b.assigned_employee_id || null,
-            services: b.booking_services ? b.booking_services.map((bs: any) => {
-              const assignedEmpId = bs.assigned_employee_id || b.assigned_employee_id || '';
-              const assignedEmpName = empMap.get(assignedEmpId) || 'Especialista';
-              const srvStart = (bs.hora_inicio || bs.start_time || b.start_time)?.substring(0, 5) || '10:00';
-              const srvDuration = bs.duration_minutes || 30;
-              const calcEnd = minutesToTime(timeToMinutes(srvStart) + srvDuration);
-              const rawEnd = (bs.hora_fin || bs.end_time)?.substring(0, 5) || calcEnd;
-              const effectiveEnd = (timeToMinutes(rawEnd) - timeToMinutes(srvStart) > srvDuration + 5) ? calcEnd : rawEnd;
-              return {
-                id: bs.id,
-                service_id: bs.service_id || '',
-                service_name: bs.service_name,
-                employee_id: assignedEmpId,
-                employee_name: assignedEmpName,
-                price_cents: bs.service_price_cents,
-                duration_minutes: srvDuration,
-                hora_inicio: srvStart,
-                hora_fin: effectiveEnd,
-                start_time: srvStart,
-                end_time: effectiveEnd,
-                status: bs.status || (bs.liberado_at ? 'completada' : 'confirmada'),
-                liberado_at: bs.liberado_at || undefined,
-                solicitud_eliminacion: Boolean(bs.solicitud_eliminacion),
-                advance_amount_cents: bs.advance_amount_cents || 0,
-              };
-            }) : [],
-            total_price_cents: b.total_price_cents,
-            advance_amount_cents: b.advance_amount_cents || 0,
-            balance_cents: b.balance_cents != null ? b.balance_cents : Math.max(0, (b.total_price_cents || 0) - (b.advance_amount_cents || 0)),
-            payment_status: b.payment_status as any,
-            payment_method: b.payment_method || b.metodo_pago || b.tipo_pago || undefined,
-            created_at: b.created_at,
-            numero_ticket: b.numero_ticket || undefined,
-            fecha_emision_ticket: b.fecha_emision_ticket || undefined,
-            confirmed_at: b.confirmed_at || undefined,
-            completed_at: b.completed_at || undefined,
-            cancelled_at: b.cancelled_at || undefined,
-            expired_at: b.expired_at || undefined,
-            status: b.cancelled_at
-              ? 'cancelada'
-              : b.expired_at
-              ? 'expirada'
-              : b.completed_at
-              ? 'completada'
-              : b.confirmed_at
-              ? 'confirmada'
-              : 'pendiente',
-          }))
-        );
+        const freshBookings: Booking[] = bookingsPayload.data.map((b: any) => ({
+          id: b.id,
+          code: b.booking_code,
+          client_name: `${b.client_first_name} ${b.client_last_name}`.trim(),
+          client_phone: sanitizePhone(b.client_phone) || '',
+          client_email: b.client_email || '',
+          client_dni: sanitizeDni(b.client_dni) || '',
+          date: b.booking_date,
+          start_time: b.start_time?.substring(0, 5) || '10:00',
+          end_time: b.end_time?.substring(0, 5) || '11:00',
+          type: b.service_type as any,
+          assigned_employee_id: b.assigned_employee_id || null,
+          services: b.booking_services ? b.booking_services.map((bs: any) => {
+            const assignedEmpId = bs.assigned_employee_id || b.assigned_employee_id || '';
+            const assignedEmpName = empMap.get(assignedEmpId) || 'Especialista';
+            const srvStart = (bs.hora_inicio || bs.start_time || b.start_time)?.substring(0, 5) || '10:00';
+            const srvDuration = bs.duration_minutes || 30;
+            const calcEnd = minutesToTime(timeToMinutes(srvStart) + srvDuration);
+            const rawEnd = (bs.hora_fin || bs.end_time)?.substring(0, 5) || calcEnd;
+            const effectiveEnd = (timeToMinutes(rawEnd) - timeToMinutes(srvStart) > srvDuration + 5) ? calcEnd : rawEnd;
+            return {
+              id: bs.id,
+              service_id: bs.service_id || '',
+              service_name: bs.service_name,
+              employee_id: assignedEmpId,
+              employee_name: assignedEmpName,
+              price_cents: bs.service_price_cents,
+              duration_minutes: srvDuration,
+              hora_inicio: srvStart,
+              hora_fin: effectiveEnd,
+              start_time: srvStart,
+              end_time: effectiveEnd,
+              status: bs.status || (bs.liberado_at ? 'completada' : 'confirmada'),
+              liberado_at: bs.liberado_at || undefined,
+              solicitud_eliminacion: Boolean(bs.solicitud_eliminacion),
+              advance_amount_cents: bs.advance_amount_cents || 0,
+            };
+          }) : [],
+          total_price_cents: b.total_price_cents,
+          advance_amount_cents: b.advance_amount_cents || 0,
+          balance_cents: b.balance_cents != null ? b.balance_cents : Math.max(0, (b.total_price_cents || 0) - (b.advance_amount_cents || 0)),
+          payment_status: b.payment_status as any,
+          payment_method: b.payment_method || b.metodo_pago || b.tipo_pago || undefined,
+          created_at: b.created_at,
+          numero_ticket: b.numero_ticket || undefined,
+          fecha_emision_ticket: b.fecha_emision_ticket || undefined,
+          confirmed_at: b.confirmed_at || undefined,
+          completed_at: b.completed_at || undefined,
+          cancelled_at: b.cancelled_at || undefined,
+          expired_at: b.expired_at || undefined,
+          status: b.cancelled_at
+            ? 'cancelada'
+            : b.expired_at
+            ? 'expirada'
+            : b.completed_at
+            ? 'completada'
+            : b.confirmed_at
+            ? 'confirmada'
+            : 'pendiente',
+        }));
+
+        setBookings((prev) => {
+          if (loadedHistoricDatesRef.current.size === 0) return freshBookings;
+          const freshIds = new Set(freshBookings.map((x) => x.id));
+          const preservedHistoric = prev.filter(
+            (x) =>
+              x.date < windowStartDate &&
+              loadedHistoricDatesRef.current.has(x.date) &&
+              !freshIds.has(x.id)
+          );
+          return [...freshBookings, ...preservedHistoric];
+        });
       }
 
-      // 7. Pagos
+      // 7. Pagos (preserva pagos de fechas históricas ya consultadas bajo demanda)
       const dbPayments = unwrap(paymentsRes) as any[] | null;
       if (dbPayments) {
-        setPaymentLogs(
-          dbPayments.map((p: any) => ({
-            id: p.id,
-            booking_id: p.booking_id || '',
-            booking_code: 'AC-PAGO',
-            amount_cents: p.amount_cents || 0,
-            payment_method: (p.payment_method === 'cash' ? 'efectivo' : p.payment_method) as any,
-            cash_cents: p.cash_amount_cents || 0,
-            yape_cents: p.yape_amount_cents || 0,
-            voucher_url: p.proof_url || undefined,
-            created_at: p.created_at,
-            voided: p.status === 'voided',
-            voided_reason: p.void_reason || undefined,
-            voided_by: p.voided_by || undefined,
-          }))
-        );
+        const freshPayments: PaymentLog[] = dbPayments.map((p: any) => ({
+          id: p.id,
+          booking_id: p.booking_id || '',
+          booking_code: 'AC-PAGO',
+          amount_cents: p.amount_cents || 0,
+          payment_method: (p.payment_method === 'cash' ? 'efectivo' : p.payment_method) as any,
+          cash_cents: p.cash_amount_cents || 0,
+          yape_cents: p.yape_amount_cents || 0,
+          voucher_url: p.proof_url || undefined,
+          created_at: p.created_at,
+          voided: p.status === 'voided',
+          voided_reason: p.void_reason || undefined,
+          voided_by: p.voided_by || undefined,
+        }));
+
+        setPaymentLogs((prev) => {
+          if (loadedHistoricDatesRef.current.size === 0) return freshPayments;
+          const freshIds = new Set(freshPayments.map((x) => x.id));
+          const preservedHistoric = prev.filter((x) => {
+            const pDate = getLimaDateFromTimestamp(x.created_at);
+            return (
+              pDate < windowStartDate &&
+              loadedHistoricDatesRef.current.has(pDate) &&
+              !freshIds.has(x.id)
+            );
+          });
+          return [...freshPayments, ...preservedHistoric];
+        });
       }
 
       // 8. Ventas de Mostrador
@@ -1130,6 +1167,135 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLastSyncTimestamp(new Date());
     fetchAllFromSupabase();
   }, [fetchAllFromSupabase]);
+
+  // Carga bajo demanda de una fecha histórica puntual (solo cuando se consulta un día anterior a los últimos 14 días)
+  const ensureDateLoaded = useCallback(async (targetDate: string) => {
+    if (!targetDate || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) return;
+    const windowStart = getActiveWindowStartDate();
+    if (targetDate >= windowStart) return;
+    if (loadedHistoricDatesRef.current.has(targetDate)) return;
+
+    loadedHistoricDatesRef.current.add(targetDate);
+    try {
+      const startOfDay = `${targetDate}T00:00:00-05:00`;
+      const endOfDay = `${targetDate}T23:59:59.999-05:00`;
+      const [bRes, pRes] = await Promise.all([
+        supabase
+          .from('bookings')
+          .select('*, booking_services(*)')
+          .eq('booking_date', targetDate)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('payment_logs')
+          .select('*')
+          .gte('created_at', startOfDay)
+          .lte('created_at', endOfDay)
+          .order('created_at', { ascending: false }),
+      ]);
+
+      const empMap = empMapRef.current;
+      if (!bRes.error && bRes.data && bRes.data.length > 0) {
+        const dayBookings: Booking[] = bRes.data.map((b: any) => ({
+          id: b.id,
+          code: b.booking_code,
+          client_name: `${b.client_first_name} ${b.client_last_name}`.trim(),
+          client_phone: sanitizePhone(b.client_phone) || '',
+          client_email: b.client_email || '',
+          client_dni: sanitizeDni(b.client_dni) || '',
+          date: b.booking_date,
+          start_time: b.start_time?.substring(0, 5) || '10:00',
+          end_time: b.end_time?.substring(0, 5) || '11:00',
+          type: b.service_type as any,
+          assigned_employee_id: b.assigned_employee_id || null,
+          services: b.booking_services
+            ? b.booking_services.map((bs: any) => {
+                const assignedEmpId = bs.assigned_employee_id || b.assigned_employee_id || '';
+                const assignedEmpName = empMap.get(assignedEmpId) || 'Especialista';
+                const srvStart = (bs.hora_inicio || bs.start_time || b.start_time)?.substring(0, 5) || '10:00';
+                const srvDuration = bs.duration_minutes || 30;
+                const calcEnd = minutesToTime(timeToMinutes(srvStart) + srvDuration);
+                const rawEnd = (bs.hora_fin || bs.end_time)?.substring(0, 5) || calcEnd;
+                const effectiveEnd =
+                  timeToMinutes(rawEnd) - timeToMinutes(srvStart) > srvDuration + 5 ? calcEnd : rawEnd;
+                return {
+                  id: bs.id,
+                  service_id: bs.service_id || '',
+                  service_name: bs.service_name,
+                  employee_id: assignedEmpId,
+                  employee_name: assignedEmpName,
+                  price_cents: bs.service_price_cents,
+                  duration_minutes: srvDuration,
+                  hora_inicio: srvStart,
+                  hora_fin: effectiveEnd,
+                  start_time: srvStart,
+                  end_time: effectiveEnd,
+                  status: bs.status || (bs.liberado_at ? 'completada' : 'confirmada'),
+                  liberado_at: bs.liberado_at || undefined,
+                  solicitud_eliminacion: Boolean(bs.solicitud_eliminacion),
+                  advance_amount_cents: bs.advance_amount_cents || 0,
+                };
+              })
+            : [],
+          total_price_cents: b.total_price_cents,
+          advance_amount_cents: b.advance_amount_cents || 0,
+          balance_cents:
+            b.balance_cents != null
+              ? b.balance_cents
+              : Math.max(0, (b.total_price_cents || 0) - (b.advance_amount_cents || 0)),
+          payment_status: b.payment_status as any,
+          payment_method: b.payment_method || b.metodo_pago || b.tipo_pago || undefined,
+          created_at: b.created_at,
+          numero_ticket: b.numero_ticket || undefined,
+          fecha_emision_ticket: b.fecha_emision_ticket || undefined,
+          confirmed_at: b.confirmed_at || undefined,
+          completed_at: b.completed_at || undefined,
+          cancelled_at: b.cancelled_at || undefined,
+          expired_at: b.expired_at || undefined,
+          status: b.cancelled_at
+            ? 'cancelada'
+            : b.expired_at
+            ? 'expirada'
+            : b.completed_at
+            ? 'completada'
+            : b.confirmed_at
+            ? 'confirmada'
+            : 'pendiente',
+        }));
+
+        setBookings((prev) => {
+          const existingIds = new Set(prev.map((x) => x.id));
+          const toAdd = dayBookings.filter((x) => !existingIds.has(x.id));
+          return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+        });
+      }
+
+      if (!pRes.error && pRes.data && pRes.data.length > 0) {
+        const dayPayments: PaymentLog[] = pRes.data.map((p: any) => ({
+          id: p.id,
+          booking_id: p.booking_id || '',
+          booking_code: 'AC-PAGO',
+          amount_cents: p.amount_cents || 0,
+          payment_method: (p.payment_method === 'cash' ? 'efectivo' : p.payment_method) as any,
+          cash_cents: p.cash_amount_cents || 0,
+          yape_cents: p.yape_amount_cents || 0,
+          voucher_url: p.proof_url || undefined,
+          created_at: p.created_at,
+          voided: p.status === 'voided',
+          voided_reason: p.void_reason || undefined,
+          voided_by: p.voided_by || undefined,
+        }));
+
+        setPaymentLogs((prev) => {
+          const existingIds = new Set(prev.map((x) => x.id));
+          const toAdd = dayPayments.filter((x) => !existingIds.has(x.id));
+          return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+        });
+      }
+    } catch (err) {
+      loadedHistoricDatesRef.current.delete(targetDate);
+      console.warn('Error cargando fecha histórica bajo demanda:', err);
+    }
+  }, [getActiveWindowStartDate]);
 
   // Suscripción a Supabase Realtime
   useEffect(() => {
@@ -5255,6 +5421,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cancelDressRentalDeletionRequest,
         kpis,
         getFinancialMetrics,
+        ensureDateLoaded,
       }}
     >
       {children}

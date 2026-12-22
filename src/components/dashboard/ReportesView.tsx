@@ -48,6 +48,7 @@ export const ReportesView: React.FC = () => {
     currentRole,
     currentUser,
     lastSyncTimestamp,
+    ensureDateLoaded,
   } = useApp();
 
   const isAdmin = currentRole === 'admin' || currentUser?.role === 'admin';
@@ -60,6 +61,11 @@ export const ReportesView: React.FC = () => {
 
   // 1. Selector y Control de Fecha Dinámica (Zona Horaria America/Lima) y Filtro de Especialista
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateString());
+  useEffect(() => {
+    if (selectedDate) {
+      void ensureDateLoaded(selectedDate);
+    }
+  }, [selectedDate, ensureDateLoaded]);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('');
   const [isQuickReportModalOpen, setIsQuickReportModalOpen] = useState<boolean>(false);
   const [copiedSuccess, setCopiedSuccess] = useState<boolean>(false);
